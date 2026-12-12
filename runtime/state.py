@@ -44,6 +44,11 @@ from datetime import datetime, timedelta, timezone
 CST = timezone(timedelta(hours=8))
 
 
+def _generate_run_id() -> str:
+    """生成带东八区时间戳的唯一运行标识"""
+    return f"run_{datetime.now(CST).strftime('%Y%m%d_%H%M%S')}_{uuid.uuid4().hex[:6]}"
+
+
 # ----------------------------------------------------------------------
 # 1. 状态机枚举定义 (Lifecycle Status)
 # ----------------------------------------------------------------------
@@ -71,9 +76,7 @@ class AgentState:
     负责统一维护消息流、运行度量、状态转移与终态控制。
     """
     # 会话与唯一标识（严格采用东八区时间戳）
-    run_id: str = field(
-        default_factory=lambda: f"run_{datetime.now(CST).strftime('%Y%m%d_%H%M%S')}_{uuid.uuid4().hex[:6]}"
-    )
+    run_id: str = field(default_factory=_generate_run_id)
     parent_run_id: Optional[str] = None  # 父级运行标识（若由 Subagent 派生则关联父任务，根任务为 None）
     status: AgentStatus = AgentStatus.PENDING
 
@@ -222,6 +225,23 @@ class AgentState:
         后续循环引擎只需要一行: while not state.is_terminal: 即可驱动。
         """
         return self.status in (AgentStatus.SUCCESS, AgentStatus.FAILED)
+
+    def reset_for_next_turn(self, max_steps: Optional[int] = None) -> str:
+        """
+        为持久队友开启新一轮执行重置单轮度量与终态闩锁，同时保留历史 messages。
+        每次重置生成全新 run_id，确保各轮运行轨迹独立落盘。
+        """
+        self.run_id = _generate_run_id()
+        self.status = AgentStatus.RUNNING
+        self.step_count = 0
+        self.total_tokens = 0
+        self.budget_warned = False
+        self.last_error = None
+        self.final_answer = None
+        self.consecutive_blocks = 0
+        if max_steps is not None:
+            self.max_steps = max_steps
+        return self.run_id
 
     def to_dict(self) -> Dict[str, Any]:
         """将当前内存状态序列化为字典，便于写入 runs/{id}.jsonl 或断点保存"""

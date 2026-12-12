@@ -40,6 +40,9 @@ from orchestration import (
     JobTool,
     SubAgentTool,
     TaskStore,
+    TeamHook,
+    TeamRuntime,
+    TeamTool,
 )
 from runtime import (
     AgentLoop,
@@ -68,6 +71,7 @@ def print_banner(session: SessionContext):
         + "-" * 68 + "\n"
         "提示: 输入任务指令（如：“查看当前目录下的文件并统计数量”），按回车执行。\n"
         "提示: 支持自动派生子智能体 (subagent) 隔离处理复杂子探索。\n"
+        "提示: 支持多智能体团队协作 (spawn_teammate / review_plan / request_shutdown)。\n"
         "提示: 支持 DAG 拓扑多任务拆解编排 (create_task / claim_task / list_tasks)。\n"
         "提示: 支持后台异步作业托管 (run_in_background + list_jobs)。\n"
         "提示: 支持专业技能渐进式按需加载 (load_skill)。\n"
@@ -103,6 +107,13 @@ async def main():
         compactor = ContextCompactor(workdir=workdir, config=compactor_cfg, base_runs_dir=session.runs_dir)
 
         cron_scheduler = CronScheduler(storage_path=session.session_dir / "crons.json")
+        team_runtime = TeamRuntime(
+            client=client,
+            task_store=task_store,
+            workdir=workdir,
+            mailboxes_dir=session.mailboxes_dir,
+            runs_dir=session.runs_dir,
+        )
 
         registry.register_plugin(BuiltinTool(workdir=workdir, job_manager=job_manager))
         registry.register_plugin(JobTool(manager=job_manager))
@@ -112,6 +123,7 @@ async def main():
         registry.register_plugin(MCPTool.from_config(workdir / "mcp.json", workdir=workdir))
         registry.register_plugin(CompactTool(compactor=compactor, client=client))
         registry.register_plugin(CronTool(scheduler=cron_scheduler))
+        registry.register_plugin(TeamTool(runtime=team_runtime))
 
         memory_mgr = MemoryManager(workdir=workdir)
 
@@ -123,6 +135,7 @@ async def main():
         hooks.register_plugin(MemoryHook(manager=memory_mgr, client=client))
         hooks.register_plugin(JobHook(manager=job_manager))
         hooks.register_plugin(CronHook(scheduler=cron_scheduler))
+        hooks.register_plugin(TeamHook(runtime=team_runtime))
 
         loop_engine = AgentLoop(
             client=client,
@@ -136,22 +149,26 @@ async def main():
 
         try:
             while True:
-                # 异步可中断读取终端输入：每 50ms 让出一次 CPU，支持检测后台定时任务到期
+                # 异步可中断读取终端输入：每 50ms 让出一次 CPU，支持检测定时任务到期或团队事件到达
                 user_input = await async_read_terminal_input(
                     prompt="\ntriumph >> ",
-                    interrupt_check=cron_scheduler.has_pending_jobs,
+                    interrupt_check=lambda: cron_scheduler.has_pending_jobs() or team_runtime.has_lead_events(),
                 )
 
                 is_cron = False
+                is_team_event = False
                 if user_input is None:
                     if cron_scheduler.has_pending_jobs():
                         is_cron = True
                         print("\n\n[定时任务自动唤醒] 检测到到期定时任务，立即自主执行...")
+                    elif team_runtime.has_lead_events():
+                        is_team_event = True
+                        print("\n\n[团队事件自动唤醒] 收到队友回传事件，Lead 自动恢复调度...")
                     else:
                         logger.info("接收到中断退出信号，triumph-agent 正在安全退出。")
                         break
 
-                if not is_cron:
+                if not is_cron and not is_team_event:
                     if not user_input.strip():
                         continue
 
@@ -160,11 +177,16 @@ async def main():
                         break
 
                     if user_input.lower() in ("/clear", "clear"):
+                        await team_runtime.shutdown_all()
                         session_messages.clear()
                         session.reset()
-                        # 重建 session 作用域下的 task_store，开启崭新看板
+                        # 重建 session 作用域下的 task_store 与 team_runtime，开启崭新看板
                         task_store.tasks_dir = session.tasks_dir
                         task_store.tasks_dir.mkdir(parents=True, exist_ok=True)
+                        team_runtime.reset_session(
+                            mailboxes_dir=session.mailboxes_dir,
+                            runs_dir=session.runs_dir,
+                        )
                         print(f"\n[已重置并开启全新 Session 空间]: {session.session_id}")
                         print(f"  [新任务看板]: {session.tasks_dir.relative_to(session.workdir)}")
                         print(f"  [新轨迹目录]: {session.runs_dir.relative_to(session.workdir)}")
@@ -187,6 +209,13 @@ async def main():
                 if is_cron:
                     state.current_goal = "执行已到期的定时调度任务"
                     task_desc = "定时任务"
+                elif is_team_event:
+                    events = team_runtime.consume_lead_inbox()
+                    if not events:
+                        continue
+                    state.add_user_message(team_runtime.format_lead_events(events))
+                    state.current_goal = "处理团队队友回传事件并继续协调推进"
+                    task_desc = "团队事件"
                 else:
                     state.add_user_message(user_input)
                     state.current_goal = user_input

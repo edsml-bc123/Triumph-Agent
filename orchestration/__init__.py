@@ -30,6 +30,16 @@ from .cron import (
     cron_matches,
     validate_cron,
 )
+from .team import (
+    MessageBus,
+    PlanGateHook,
+    ProtocolState,
+    ProtocolTracker,
+    TeamHook,
+    TeamRuntime,
+    TeamTool,
+    TeammateInfo,
+)
 
 __all__ = [
     "SubAgentTool",
@@ -48,4 +58,12 @@ __all__ = [
     "CronTool",
     "validate_cron",
     "cron_matches",
+    "MessageBus",
+    "ProtocolState",
+    "ProtocolTracker",
+    "PlanGateHook",
+    "TeammateInfo",
+    "TeamRuntime",
+    "TeamTool",
+    "TeamHook",
 ]

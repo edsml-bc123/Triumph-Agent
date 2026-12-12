@@ -14,6 +14,7 @@ triumph-agent 核心执行循环引擎 (Agent Loop)
 
 from __future__ import annotations
 
+import asyncio
 import sys
 from pathlib import Path
 from typing import Optional
@@ -67,7 +68,8 @@ class AgentLoop:
             "先创建所有任务节点，获取运行时 ID 后使用 update_task 绑定前置依赖；依赖完成后先认领（claim_task）再执行，完成后标记完成以解锁下游任务；\n"
             "4. 后台长作业托管：启动本地服务器、长期构建或耗时命令时，开启 bash(..., run_in_background=True) 避免阻塞，使用 check_job/list_jobs 管理后台作业；\n"
             "5. 探索隔离：面对独立的复杂子问题或开放性探索时，使用 subagent 派生子智能体在干净上下文中完成；\n"
-            "6. 任务闭环：所有步骤达成后，给出清晰扼要的总结。"
+            "6. 多智能体团队协作：当任务适合并行拆分由多个持久队友完成时，先向用户提出团队分工方案并等待用户确认，确认后再使用 spawn_teammate 派生队友；无需轮询收件箱，团队事件会在后台由运行时自动投递为 [Team events]；禁止用 bash 翻看 .sessions/ 下的队友轨迹文件，若队友熔断或未调用 complete_task，直接用 send_message 指示其收尾；\n"
+            "7. 任务闭环：所有步骤达成后，给出清晰扼要的总结。"
         )
         if self.skill_loader and self.skill_loader.skills:
             catalog = self.skill_loader.catalog()
@@ -207,6 +209,11 @@ class AgentLoop:
                     # 将物理结果以标准 role: "tool" 绑定唯一 tool_call_id 回填
                     state.add_tool_result(tool_call_id=tc.id, name=tc.name, result=output)
 
+        except asyncio.CancelledError:
+            if not state.is_terminal:
+                state.mark_failed("执行循环被外部取消 (CancelledError)")
+            logger.warning(f"[Runtime Cancelled] {state.last_error}")
+            raise
         except Exception as e:
             # 异常兜底：防止未捕获系统级异常逃逸导致状态机处于悬空状态
             state.mark_failed(f"执行循环崩溃中断: {e}")

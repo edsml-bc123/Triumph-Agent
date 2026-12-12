@@ -18,6 +18,7 @@ triumph-agent 有向无环图任务编排系统 (DAG Task System)
 """
 
 import json
+import os
 import re
 import secrets
 import threading
@@ -47,6 +48,7 @@ class DAGTask:
     status: str = DAGTaskStatus.PENDING.value
     owner: Optional[str] = None
     blockedBy: List[str] = field(default_factory=list)
+    worktree: Optional[str] = None
 
     def to_dict(self) -> Dict[str, Any]:
         return asdict(self)
@@ -187,10 +189,12 @@ class TaskStore:
         """原子持久化任务状态至磁盘"""
         with self._lock:
             file_path = self._path(task.id, create_root=True)
-            file_path.write_text(
+            tmp_path = file_path.parent / f".{task.id}.{secrets.token_hex(4)}.tmp"
+            tmp_path.write_text(
                 json.dumps(task.to_dict(), indent=2, ensure_ascii=False),
                 encoding="utf-8",
             )
+            os.replace(tmp_path, file_path)
 
     def load(self, task_id: str) -> DAGTask:
         """从磁盘加载任务实体并强类型校验"""
@@ -241,12 +245,33 @@ class TaskStore:
         task = self.load(task_id)
         return len(self.incomplete_dependencies(task)) == 0
 
+    def find_in_progress_by_owner(self, owner: str) -> Optional[DAGTask]:
+        """查找指定 owner 当前处于 in_progress 状态的任务"""
+        with self._lock:
+            for task in self.list():
+                if task.status == DAGTaskStatus.IN_PROGRESS.value and task.owner == owner:
+                    return task
+            return None
+
+    def scan_unclaimed_ready(self) -> List[DAGTask]:
+        """扫描所有处于 pending、无人认领且前置依赖已全部完成的就绪任务"""
+        with self._lock:
+            return [
+                task
+                for task in self.list()
+                if task.status == DAGTaskStatus.PENDING.value
+                and task.owner is None
+                and self.can_start(task.id)
+            ]
+
     def claim(self, task_id: str, owner: str = "agent") -> Tuple[bool, str]:
-        """认领任务：pending -> in_progress"""
+        """认领任务：pending -> in_progress（同一 owner 同时仅允许持有 1 个进行中任务）"""
         with self._lock:
             task = self.load(task_id)
-            if task.status != DAGTaskStatus.PENDING.value:
+            if task.status != DAGTaskStatus.PENDING.value or task.owner is not None:
                 return False, f"Task {task_id} is {task.status}, cannot claim"
+            if self.find_in_progress_by_owner(owner) is not None:
+                return False, f"Owner {owner} must complete its current task first"
             unmet = self.incomplete_dependencies(task)
             if unmet:
                 return False, f"Blocked by: {unmet}"

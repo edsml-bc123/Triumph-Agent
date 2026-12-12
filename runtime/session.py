@@ -74,10 +74,16 @@ class SessionContext:
         """当前会话的历次 ReAct 循环审计轨迹流水目录"""
         return self.session_dir / "runs"
 
+    @property
+    def mailboxes_dir(self) -> Path:
+        """当前会话的多智能体邮箱收件箱目录"""
+        return self.session_dir / "mailboxes"
+
     def _ensure_directories(self) -> None:
         """确保会话级目录物理存在"""
         self.tasks_dir.mkdir(parents=True, exist_ok=True)
         self.runs_dir.mkdir(parents=True, exist_ok=True)
+        self.mailboxes_dir.mkdir(parents=True, exist_ok=True)
 
     def reset(self) -> SessionContext:
         """
