@@ -31,6 +31,7 @@ ENV/
 
 # 运行轨迹快照、任务编排与会话空间
 .sessions/
+.worktrees/
 *.log
 
 # 长期记忆本地沉淀目录

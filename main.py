@@ -43,6 +43,8 @@ from orchestration import (
     TeamHook,
     TeamRuntime,
     TeamTool,
+    WorktreeManager,
+    WorktreeTool,
 )
 from runtime import (
     AgentLoop,
@@ -72,12 +74,14 @@ def print_banner(session: SessionContext):
         "提示: 输入任务指令（如：“查看当前目录下的文件并统计数量”），按回车执行。\n"
         "提示: 支持自动派生子智能体 (subagent) 隔离处理复杂子探索。\n"
         "提示: 支持多智能体团队协作 (spawn_teammate / review_plan / request_shutdown)。\n"
+        "提示: 支持 Git Worktree 物理隔离工作区 (create_worktree / list_worktrees)。\n"
         "提示: 支持 DAG 拓扑多任务拆解编排 (create_task / claim_task / list_tasks)。\n"
         "提示: 支持后台异步作业托管 (run_in_background + list_jobs)。\n"
         "提示: 支持专业技能渐进式按需加载 (load_skill)。\n"
         "提示: 支持跨进程 MCP 标准协议工具扩展 (connect_mcp，内置服务: system_info)。\n"
         "提示: 输入 /clear 重置会话上下文并开启全新 Session 空间。\n"
         "提示: 输入 /memory 查看当前持久化知识库目录。\n"
+        "提示: 输入 /worktrees 查看当前 Git Worktree 隔离工作区列表。\n"
         "提示: 输入 q 或 exit 退出程序。\n"
     )
     print(banner)
@@ -107,12 +111,14 @@ async def main():
         compactor = ContextCompactor(workdir=workdir, config=compactor_cfg, base_runs_dir=session.runs_dir)
 
         cron_scheduler = CronScheduler(storage_path=session.session_dir / "crons.json")
+        worktree_manager = WorktreeManager(workdir=workdir, task_store=task_store)
         team_runtime = TeamRuntime(
             client=client,
             task_store=task_store,
             workdir=workdir,
             mailboxes_dir=session.mailboxes_dir,
             runs_dir=session.runs_dir,
+            cwd_resolver=worktree_manager.resolve_task_cwd,
         )
 
         registry.register_plugin(BuiltinTool(workdir=workdir, job_manager=job_manager))
@@ -124,6 +130,7 @@ async def main():
         registry.register_plugin(CompactTool(compactor=compactor, client=client))
         registry.register_plugin(CronTool(scheduler=cron_scheduler))
         registry.register_plugin(TeamTool(runtime=team_runtime))
+        registry.register_plugin(WorktreeTool(manager=worktree_manager))
 
         memory_mgr = MemoryManager(workdir=workdir)
 
@@ -198,6 +205,10 @@ async def main():
                             print(f"\n[当前长期记忆目录]:\n{index_text}")
                         else:
                             print("\n[当前长期记忆目录为空]")
+                        continue
+
+                    if user_input.lower() in ("/worktrees", "worktrees"):
+                        print(f"\n[当前 Git Worktree 隔离工作区]:\n{worktree_manager.list_worktrees()}")
                         continue
 
                 # 统一执行链路：为当前任务初始化独立的 AgentState，继承多轮会话历史

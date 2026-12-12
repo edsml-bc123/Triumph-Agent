@@ -40,6 +40,13 @@ from .team import (
     TeamTool,
     TeammateInfo,
 )
+from .worktree import (
+    WorktreeEventLog,
+    WorktreeManager,
+    WorktreeTool,
+    validate_worktree_name,
+    worktree_branch,
+)
 
 __all__ = [
     "SubAgentTool",
@@ -66,4 +73,9 @@ __all__ = [
     "TeamRuntime",
     "TeamTool",
     "TeamHook",
+    "WorktreeEventLog",
+    "WorktreeManager",
+    "WorktreeTool",
+    "validate_worktree_name",
+    "worktree_branch",
 ]
