@@ -79,11 +79,17 @@ class SessionContext:
         """当前会话的多智能体邮箱收件箱目录"""
         return self.session_dir / "mailboxes"
 
+    @property
+    def workflows_dir(self) -> Path:
+        """当前会话的确定性工作流快照与 Journal 日志目录"""
+        return self.session_dir / "workflows"
+
     def _ensure_directories(self) -> None:
         """确保会话级目录物理存在"""
         self.tasks_dir.mkdir(parents=True, exist_ok=True)
         self.runs_dir.mkdir(parents=True, exist_ok=True)
         self.mailboxes_dir.mkdir(parents=True, exist_ok=True)
+        self.workflows_dir.mkdir(parents=True, exist_ok=True)
 
     def reset(self) -> SessionContext:
         """

@@ -14,7 +14,6 @@ triumph-agent 目标驱动闭环与双模型裁判系统 (Goal Loop & Evaluator)
 from __future__ import annotations
 
 import json
-import re
 import time
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -143,19 +142,8 @@ def parse_evaluation_json(text: str) -> GoalEvaluation:
     if not raw:
         raise GoalError("Evaluator returned empty response")
 
-    # 优先剥离 Markdown 代码块
-    fence_match = re.search(r"```(?:json)?\s*([\s\S]*?)```", raw, re.IGNORECASE)
-    candidate = fence_match.group(1).strip() if fence_match else raw
-
-    # 若仍包含前后缀文字，截取最外层 {...}
-    if not candidate.startswith("{"):
-        start = candidate.find("{")
-        end = candidate.rfind("}")
-        if start != -1 and end > start:
-            candidate = candidate[start : end + 1]
-
     try:
-        parsed = json_repair.loads(candidate)
+        parsed = json_repair.loads(raw)
     except Exception as exc:
         raise GoalError(f"Failed to parse evaluator JSON: {exc}") from exc
 

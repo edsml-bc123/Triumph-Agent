@@ -69,7 +69,8 @@ class AgentLoop:
             "4. 后台长作业托管：启动本地服务器、长期构建或耗时命令时，开启 bash(..., run_in_background=True) 避免阻塞，使用 check_job/list_jobs 管理后台作业；\n"
             "5. 探索隔离：面对独立的复杂子问题或开放性探索时，使用 subagent 派生子智能体在干净上下文中完成；\n"
             "6. 多智能体团队协作：当任务适合并行拆分由多个持久队友完成时，先向用户提出团队分工方案并等待用户确认，确认后再使用 spawn_teammate 派生队友；若多个队友存在并发修改代码冲突风险，在派生前使用 create_worktree(name, task_id) 为待办任务绑定独立 Git 工作区；无需轮询收件箱，团队事件会在后台由运行时自动投递为 [Team events]；禁止用 bash 翻看 .sessions/ 下的队友轨迹文件，若队友熔断或未调用 complete_task，直接用 send_message 指示其收尾；\n"
-            "7. 任务闭环：所有步骤达成后，给出清晰扼要的总结。"
+            "7. 确定性工作流：面对固定多步流程（如多维度代码审查）时，优先使用 run_workflow 一次调用完成确定性编排与断点续跑；\n"
+            "8. 任务闭环：所有步骤达成后，给出清晰扼要的总结。"
         )
         if self.skill_loader and self.skill_loader.skills:
             catalog = self.skill_loader.catalog()

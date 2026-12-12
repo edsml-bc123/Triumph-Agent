@@ -60,6 +60,12 @@ from security import PermissionHook
 from mcp import MCPTool
 from skills import SkillLoader, SkillTool
 from tools import BuiltinTool, ToolRegistry
+from workflow import (
+    DashScopeAgentRunner,
+    WorkflowRuntime,
+    WorkflowTool,
+    create_default_workflow_registry,
+)
 
 
 def print_banner(session: SessionContext):
@@ -76,6 +82,7 @@ def print_banner(session: SessionContext):
         "提示: 支持自动派生子智能体 (subagent) 隔离处理复杂子探索。\n"
         "提示: 支持多智能体团队协作 (spawn_teammate / review_plan / request_shutdown)。\n"
         "提示: 支持 Git Worktree 物理隔离工作区 (create_worktree / list_worktrees)。\n"
+        "提示: 支持确定性工作流编排与断点续跑 (run_workflow，内置: review-changes)。\n"
         "提示: 支持 DAG 拓扑多任务拆解编排 (create_task / claim_task / list_tasks)。\n"
         "提示: 支持后台异步作业托管 (run_in_background + list_jobs)。\n"
         "提示: 支持专业技能渐进式按需加载 (load_skill)。\n"
@@ -119,6 +126,13 @@ async def main():
             evaluator=goal_evaluator,
             events_path=session.session_dir / "goal_events.jsonl",
         )
+        workflow_registry = create_default_workflow_registry()
+        workflow_runtime = WorkflowRuntime(
+            registry=workflow_registry,
+            runner=DashScopeAgentRunner(client=client),
+            workflows_dir=session.workflows_dir,
+            workdir=workdir,
+        )
         team_runtime = TeamRuntime(
             client=client,
             task_store=task_store,
@@ -138,6 +152,7 @@ async def main():
         registry.register_plugin(CronTool(scheduler=cron_scheduler))
         registry.register_plugin(TeamTool(runtime=team_runtime))
         registry.register_plugin(WorktreeTool(manager=worktree_manager))
+        registry.register_plugin(WorkflowTool(runtime=workflow_runtime))
 
         memory_mgr = MemoryManager(workdir=workdir)
 
@@ -208,6 +223,7 @@ async def main():
                         )
                         goal_controller.clear(reason="session_reset")
                         goal_controller.events_path = session.session_dir / "goal_events.jsonl"
+                        workflow_runtime.reset_session(session.workflows_dir)
                         print(f"\n[已重置并开启全新 Session 空间]: {session.session_id}")
                         print(f"  [新任务看板]: {session.tasks_dir.relative_to(session.workdir)}")
                         print(f"  [新轨迹目录]: {session.runs_dir.relative_to(session.workdir)}")
