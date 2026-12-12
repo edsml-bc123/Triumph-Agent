@@ -218,6 +218,11 @@ class JobManager:
         with self._lock:
             return list(self.jobs.values())
 
+    def has_running_jobs(self) -> bool:
+        """检查当前是否存在仍在运行中的后台作业"""
+        with self._lock:
+            return any(j.status == JobStatus.RUNNING for j in self.jobs.values())
+
     def kill(self, job_id: str) -> bool:
         """
         优雅 + 强制杀死整个作业进程组 (Process Group)

@@ -93,10 +93,9 @@ class AgentState:
     last_error: Optional[str] = None
     final_answer: Optional[str] = None
 
-    # 向前兼容：为后续阶段（s17 Goal Loop）预留的验收与拦截槽位
+    # 目标闭环状态槽位（连续拦截上限由 GoalController 统一裁决）
     current_goal: Optional[str] = None   # 明确的完成条件描述
-    consecutive_blocks: int = 0          # 连续被裁判模型拦截的次数
-    max_consecutive_blocks: int = 5      # 连续被拦截的最大上限（防止无休止空转）
+    consecutive_blocks: int = 0          # 本轮 Run 内被裁判模型拦截的次数统计
 
     # ------------------------------------------------------------------
     # 状态转移原子方法 (State Transition Methods)
@@ -172,36 +171,28 @@ class AgentState:
             return False
         return True
 
-    def block_turn(self, reason: str) -> bool:
+    def block_turn(self, reason: str) -> None:
         """
-        [s17 Goal 拦截机制] 裁判模型认为本轮未达成目标，拦截退出。
-        追加一条提示给大模型，要求其继续提供铁证。
-        :return: True 表示允许继续重试；False 表示连续拦截次数超限，触发熔断
+        [s17 Goal 拦截机制] 裁判模型认为本轮未达成目标，拦截退出并注入负反馈提示。
+        连续拦截上限与熔断决策由 GoalController 统一负责，本方法仅执行纯状态转移。
         """
         if self.is_terminal:
-            return False
+            return
 
         self.consecutive_blocks += 1
         self.status = AgentStatus.BLOCKED
-
-        if self.consecutive_blocks >= self.max_consecutive_blocks:
-            self.mark_failed(
-                f"连续阻止超限：裁判模型已连续拦截 [{self.consecutive_blocks}] 次，目标未达成，归还控制权。"
-            )
-            return False
 
         # 注入具象负反馈，促使大模型在下一轮循环中纠偏
         self.messages.append({
             "role": "user",
             "content": (
-                f"【目标尚未达成 (第 {self.consecutive_blocks}/{self.max_consecutive_blocks} 次拦截)】\n"
+                f"【目标尚未达成 (本轮第 {self.consecutive_blocks} 次拦截)】\n"
                 f"当前目标: {self.current_goal or '未显式指定'}\n"
                 f"裁判理由: {reason}\n"
                 f"请继续执行必要工具并提供真实的执行铁证。"
             ),
         })
         self.status = AgentStatus.RUNNING
-        return True
 
     def mark_success(self, final_text: Optional[str] = None) -> None:
         """将状态标记为成功终态（终态单向流转，已处于失败等终态时不可覆盖）"""

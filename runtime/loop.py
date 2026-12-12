@@ -62,7 +62,7 @@ class AgentLoop:
             f"你是一个拥有自主代码编写和系统操作能力的 Coding Agent，当前工作目录是: {self.registry.workdir}。\n"
             "你可以使用系统提供的全套工具来分析和解决工程问题。\n"
             "工作原则：\n"
-            "1. 务实求真：用实际操作和工具验证结果，严禁口头臆造；\n"
+            "1. 务实求真：用实际操作和工具验证结果，严禁口头臆造；运行验证命令后，将命令与真实输出或退出码明确写进对话，以便独立裁判核查；\n"
             "2. 操作主动性：当需要修改代码、读取文件或执行终端命令时，主动调用对应工具；\n"
             "3. 复杂任务追踪：规划多步骤任务时，使用任务工具（create_task / update_task / claim_task / complete_task / list_tasks）跟踪依赖与进度。"
             "先创建所有任务节点，获取运行时 ID 后使用 update_task 绑定前置依赖；依赖完成后先认领（claim_task）再执行，完成后标记完成以解锁下游任务；\n"
@@ -142,6 +142,14 @@ class AgentLoop:
 
                 # 3. 终态判断分支 (Termination Decision)
                 if not response.has_tool_calls:
+                    stop_decision = await self.hooks.trigger("BeforeStop", state=state)
+                    if stop_decision is not None:
+                        if not state.is_terminal:
+                            logger.info(f"[Goal Gate] 拦截停止请求 ({stop_decision})，继续推进下一轮...")
+                            continue
+                        logger.warning(f"[Goal Gate] 终止执行 ({stop_decision}): {state.last_error}")
+                        break
+
                     # 模型未调用任何工具，给出了直接回答
                     # 仅在未处于失败等终态的前提下，正常达标退出并记录为 SUCCESS
                     if not state.is_terminal:

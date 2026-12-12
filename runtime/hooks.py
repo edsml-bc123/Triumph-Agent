@@ -35,10 +35,11 @@ class HookManager:
     极简统一的生命周期钩子管理器 (Event Bus)
     标准事件清单：
       - UserPromptSubmit: (prompt: str, state: AgentState)
-      - StepStart:        (step: int, state: AgentState)
+      - StepStart:        (state: AgentState)
       - LLMResponse:      (response: LLMResponse, state: AgentState)
       - PreToolUse:       (tool_name: str, args: dict, state: AgentState) -> 返回非 None 即阻断工具执行
       - PostToolUse:      (tool_name: str, args: dict, output: str, duration_ms: float, tool_call_id: str, state: AgentState)
+      - BeforeStop:       (state: AgentState) -> 返回非 None 即拦截或接管停止决策
       - Stop:             (state: AgentState)
     """
 

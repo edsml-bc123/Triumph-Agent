@@ -920,6 +920,10 @@ class TeamRuntime:
     def has_lead_events(self) -> bool:
         return self.bus.peek("lead")
 
+    def has_active_teammates(self) -> bool:
+        """检查当前是否存在处于 working 状态的队友"""
+        return any(t.status == "working" for t in self.teammates.values())
+
     def consume_lead_inbox(self) -> List[Dict[str, Any]]:
         messages = self.bus.read_inbox("lead")
         for msg in messages:

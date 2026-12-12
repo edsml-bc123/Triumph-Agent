@@ -29,6 +29,7 @@ except ImportError:
 
 from client import DashScopeClient
 from context import BudgetHook, CompactorHook, ContextCompactor, CompactionConfig, CompactTool
+from goal import GoalController, GoalHook, PromptGoalEvaluator
 from memory import MemoryHook, MemoryManager
 from orchestration import (
     CronHook,
@@ -82,6 +83,7 @@ def print_banner(session: SessionContext):
         "提示: 输入 /clear 重置会话上下文并开启全新 Session 空间。\n"
         "提示: 输入 /memory 查看当前持久化知识库目录。\n"
         "提示: 输入 /worktrees 查看当前 Git Worktree 隔离工作区列表。\n"
+        "提示: 输入 /goal <条件> 设定目标闭环（/goal 查看状态，/goal clear 清除）。\n"
         "提示: 输入 q 或 exit 退出程序。\n"
     )
     print(banner)
@@ -112,6 +114,11 @@ async def main():
 
         cron_scheduler = CronScheduler(storage_path=session.session_dir / "crons.json")
         worktree_manager = WorktreeManager(workdir=workdir, task_store=task_store)
+        goal_evaluator = PromptGoalEvaluator(client=client)
+        goal_controller = GoalController(
+            evaluator=goal_evaluator,
+            events_path=session.session_dir / "goal_events.jsonl",
+        )
         team_runtime = TeamRuntime(
             client=client,
             task_store=task_store,
@@ -134,6 +141,8 @@ async def main():
 
         memory_mgr = MemoryManager(workdir=workdir)
 
+        has_bg_work = lambda: job_manager.has_running_jobs() or team_runtime.has_active_teammates()
+
         hooks = HookManager()
         hooks.register_plugin(TrajectoryHook(runs_dir=session.runs_dir))
         hooks.register_plugin(PermissionHook(workdir=workdir, interactive=True))
@@ -143,6 +152,7 @@ async def main():
         hooks.register_plugin(JobHook(manager=job_manager))
         hooks.register_plugin(CronHook(scheduler=cron_scheduler))
         hooks.register_plugin(TeamHook(runtime=team_runtime))
+        hooks.register_plugin(GoalHook(controller=goal_controller, background_check=has_bg_work))
 
         loop_engine = AgentLoop(
             client=client,
@@ -153,6 +163,7 @@ async def main():
 
         # 外层会话循环 (Outer Loop) - 维护连续的多轮会话历史 (Session Context)
         session_messages: list[dict] = []
+        session_total_tokens: int = 0
 
         try:
             while True:
@@ -186,6 +197,7 @@ async def main():
                     if user_input.lower() in ("/clear", "clear"):
                         await team_runtime.shutdown_all()
                         session_messages.clear()
+                        session_total_tokens = 0
                         session.reset()
                         # 重建 session 作用域下的 task_store 与 team_runtime，开启崭新看板
                         task_store.tasks_dir = session.tasks_dir
@@ -194,6 +206,8 @@ async def main():
                             mailboxes_dir=session.mailboxes_dir,
                             runs_dir=session.runs_dir,
                         )
+                        goal_controller.clear(reason="session_reset")
+                        goal_controller.events_path = session.session_dir / "goal_events.jsonl"
                         print(f"\n[已重置并开启全新 Session 空间]: {session.session_id}")
                         print(f"  [新任务看板]: {session.tasks_dir.relative_to(session.workdir)}")
                         print(f"  [新轨迹目录]: {session.runs_dir.relative_to(session.workdir)}")
@@ -210,6 +224,17 @@ async def main():
                     if user_input.lower() in ("/worktrees", "worktrees"):
                         print(f"\n[当前 Git Worktree 隔离工作区]:\n{worktree_manager.list_worktrees()}")
                         continue
+
+                    stripped_cmd = user_input.strip()
+                    if stripped_cmd.lower() == "/goal" or stripped_cmd.lower().startswith("/goal "):
+                        raw_arg = stripped_cmd[5:].strip()
+                        feedback, new_goal = goal_controller.handle_command(
+                            raw_arg, current_tokens=session_total_tokens
+                        )
+                        print(f"\n{feedback}")
+                        if new_goal is None:
+                            continue
+                        user_input = new_goal
 
                 # 统一执行链路：为当前任务初始化独立的 AgentState，继承多轮会话历史
                 state = AgentState(max_steps=20)
@@ -243,6 +268,7 @@ async def main():
                     logger.error("运行时出现未捕获异常: {}", e)
 
                 elapsed = asyncio.get_event_loop().time() - start_time
+                session_total_tokens += state.total_tokens
 
                 # 结构化输出执行报告与会话状态延续
                 if state.status == AgentStatus.SUCCESS:
