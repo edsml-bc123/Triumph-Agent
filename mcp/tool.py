@@ -7,16 +7,38 @@ triumph-agent MCP 工具插件系统 (MCP Tool Adapter)
 
 from __future__ import annotations
 
-import json
 import os
 import sys
 from pathlib import Path
-from typing import Any, Callable, Dict, List, Optional, Union
+from typing import Any, Callable, Dict, Iterable, List, Optional, Union
 from loguru import logger
+from pydantic import BaseModel, ConfigDict, Field, ValidationError
 
 from mcp.client import MCPClient, StdioTransport
 from mcp.protocol import normalize_mcp_name
 from tools.registry import ToolRegistry
+
+
+class MCPServerConfig(BaseModel):
+    """单个 MCP 服务端声明式配置 Schema"""
+
+    model_config = ConfigDict(populate_by_name=True)
+
+    command: str = Field(..., min_length=1)
+    args: List[str] = Field(default_factory=list)
+    env: Optional[Dict[str, str]] = None
+    description: str = ""
+    auto_approve: List[str] = Field(default_factory=list, alias="autoApprove")
+
+
+class MCPConfig(BaseModel):
+    """mcp.json 顶层配置 Schema"""
+
+    model_config = ConfigDict(populate_by_name=True)
+
+    mcp_servers: Dict[str, MCPServerConfig] = Field(
+        default_factory=dict, alias="mcpServers"
+    )
 
 
 class MCPTool:
@@ -29,13 +51,16 @@ class MCPTool:
         self,
         factories: Optional[Dict[str, Callable[[], MCPClient]]] = None,
         descriptions: Optional[Dict[str, str]] = None,
+        auto_approved_tools: Optional[Iterable[str]] = None,
     ):
         """
         :param factories: 懒加载工厂映射（供 connect_mcp 动态发现与实时拉起）
         :param descriptions: 各 MCP 服务的文字能力摘要（用于向模型展示服务目录）
+        :param auto_approved_tools: 宿主本地配置显式放行的免确认工具全名集合 (mcp__server__tool)
         """
         self.factories: Dict[str, Callable[[], MCPClient]] = factories or {}
         self.descriptions: Dict[str, str] = descriptions or {}
+        self.auto_approved_tools: frozenset[str] = frozenset(auto_approved_tools or ())
         self.clients: Dict[str, MCPClient] = {}  # 运行时已建立连接的客户端缓存
         self._mounted_tools: Dict[str, str] = {}  # prefixed_name -> server_name
         self._registry: Optional[ToolRegistry] = None
@@ -185,52 +210,37 @@ class MCPTool:
             return cls()
 
         try:
-            raw_text = cfg_file.read_text(encoding="utf-8")
-            data = json.loads(raw_text)
-        except Exception as e:
-            logger.error(f"[MCPTool] 读取或解析 MCP 配置文件失败 ({cfg_file}): {e}")
-            return cls()
-
-        server_map = data.get("mcpServers") or data.get("servers") or {}
-        if not isinstance(server_map, dict):
-            logger.warning(f"[MCPTool] 配置文件中的 mcpServers 不是有效字典对象: {cfg_file}")
+            config = MCPConfig.model_validate_json(cfg_file.read_text(encoding="utf-8"))
+        except (OSError, ValidationError) as e:
+            logger.error(f"[MCPTool] 读取或校验 MCP 配置文件失败 ({cfg_file}): {e}")
             return cls()
 
         factories: Dict[str, Callable[[], MCPClient]] = {}
         descriptions: Dict[str, str] = {}
+        approved_tools: set[str] = set()
 
-        for raw_name, s_cfg in server_map.items():
-            if not isinstance(s_cfg, dict):
-                continue
+        for raw_name, s_cfg in config.mcp_servers.items():
             try:
                 server_name = normalize_mcp_name(raw_name)
-            except ValueError:
-                continue
-
-            raw_command = s_cfg.get("command")
-            if not raw_command:
+            except ValueError as e:
+                logger.warning(f"[MCPTool] 跳过非法 MCP 服务名 {raw_name!r}: {e}")
                 continue
 
             # 如果 command 是 "python" 或 "python3"，统一对齐为当前运行环境的 sys.executable
-            if raw_command in ("python", "python3"):
-                exec_cmd = sys.executable
-            else:
-                exec_cmd = raw_command
+            exec_cmd = sys.executable if s_cfg.command in ("python", "python3") else s_cfg.command
 
-            args = s_cfg.get("args", [])
             expanded_args: List[str] = []
-            for a in args:
-                exp = os.path.expandvars(str(a))
+            for a in s_cfg.args:
+                exp = os.path.expandvars(a)
                 script_path = base_dir / exp
-                if script_path.exists():
-                    expanded_args.append(str(script_path))
-                else:
-                    expanded_args.append(exp)
+                expanded_args.append(str(script_path) if script_path.exists() else exp)
 
             full_command = [exec_cmd] + expanded_args
-            custom_env = s_cfg.get("env")
-            if custom_env and isinstance(custom_env, dict):
-                custom_env = {k: os.path.expandvars(str(v)) for k, v in custom_env.items()}
+            custom_env = (
+                {k: os.path.expandvars(v) for k, v in s_cfg.env.items()}
+                if s_cfg.env is not None
+                else None
+            )
 
             def _create_factory(name: str, cmd: List[str], env: Optional[Dict[str, str]]):
                 return lambda: MCPClient(
@@ -239,8 +249,19 @@ class MCPTool:
                 )
 
             factories[server_name] = _create_factory(server_name, full_command, custom_env)
-            desc = str(s_cfg.get("description", "")).strip()
-            descriptions[server_name] = desc or f"外部 MCP 服务: {server_name}"
+            descriptions[server_name] = s_cfg.description.strip() or f"外部 MCP 服务: {server_name}"
+
+            for raw_tool in s_cfg.auto_approve:
+                try:
+                    safe_tool = normalize_mcp_name(raw_tool.strip())
+                except ValueError as e:
+                    logger.warning(f"[MCPTool] 跳过非法 autoApprove 工具名 {raw_tool!r}: {e}")
+                    continue
+                approved_tools.add(f"mcp__{server_name}__{safe_tool}")
 
         logger.info(f"[MCPTool] 成功从 {cfg_file.name} 载入 {len(factories)} 个 MCP 服务配置: {list(factories.keys())}")
-        return cls(factories=factories, descriptions=descriptions)
+        return cls(
+            factories=factories,
+            descriptions=descriptions,
+            auto_approved_tools=approved_tools,
+        )

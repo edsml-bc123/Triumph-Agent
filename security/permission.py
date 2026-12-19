@@ -20,7 +20,7 @@ import sys
 import threading
 from enum import Enum
 from pathlib import Path
-from typing import Any, Dict, List, Optional, Set
+from typing import Any, Dict, Iterable, List, Optional, Set
 
 # 确保项目根目录在 sys.path 中
 _current_dir = Path(__file__).resolve().parent
@@ -86,15 +86,18 @@ class PermissionHook:
         workdir: Optional[Path] = None,
         interactive: bool = True,
         auto_approve_writes: bool = False,
+        readonly_mcp_tools: Optional[Iterable[str]] = None,
     ):
         """
         :param workdir: 工作区根目录（防逃逸基准路径）
         :param interactive: 是否启用终端交互式人类提问（自动化测试设为 False）
         :param auto_approve_writes: 是否静默信任写文件操作
+        :param readonly_mcp_tools: 宿主显式信任的只读 MCP 工具白名单（默认空集合，零信任）
         """
         self.workdir = (workdir or Path.cwd()).resolve()
         self.interactive = interactive
         self.auto_approve_writes = auto_approve_writes
+        self.readonly_mcp_tools: Set[str] = set(readonly_mcp_tools or ())
 
         # 编译正则提高匹配性能
         self._deny_regexes = [re.compile(p) for p in self.DEFAULT_DENY_PATTERNS]
@@ -154,7 +157,13 @@ class PermissionHook:
             # 默认 bash 命令放行 (如 ls, cat, git, python 等)
             return PermissionAction.AUTO, "无害命令自动放行"
 
-        # D. 其它所有系统受控工具（如 subagent 任务编排、计算器、数据分析等）默认放行
+        # D. MCP 外部工具零信任策略：仅宿主显式白名单只读放行，其余一律 ASK
+        if tool_name.startswith("mcp__"):
+            if tool_name in self.readonly_mcp_tools:
+                return PermissionAction.AUTO, f"只读白名单 MCP 工具 '{tool_name}' 自动放行"
+            return PermissionAction.ASK, f"外部 MCP 工具调用需要人类确认: {tool_name}"
+
+        # E. 其它所有系统受控工具（如 subagent 任务编排、计算器、数据分析等）默认放行
         # 遵循开放世界假定 (Open World Assumption) 与风险驱动模型 (对齐 learn-claude-code s06)，彻底解除工具名强耦合
         return PermissionAction.AUTO, f"受控工具 '{tool_name}' 自动放行"
 

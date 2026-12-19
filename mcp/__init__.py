@@ -23,10 +23,12 @@ from mcp.protocol import (
     MCPToolDefinition,
     normalize_mcp_name,
 )
-from mcp.tool import MCPTool
+from mcp.tool import MCPConfig, MCPServerConfig, MCPTool
 
 __all__ = [
     "MCPClient",
+    "MCPConfig",
+    "MCPServerConfig",
     "MCPTool",
     "MCPTransport",
     "StdioTransport",

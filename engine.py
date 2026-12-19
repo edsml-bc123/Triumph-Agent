@@ -21,7 +21,7 @@ from __future__ import annotations
 
 import asyncio
 from pathlib import Path
-from typing import Any, Dict, List, Optional
+from typing import Any, Dict, Iterable, List, Optional
 from loguru import logger
 
 from client import DashScopeClient
@@ -76,6 +76,7 @@ class AgentEngine:
         compactor_config: Optional[CompactionConfig] = None,
         mcp_config_path: Optional[Path] = None,
         enable_cron_heartbeat: bool = True,
+        readonly_mcp_tools: Optional[Iterable[str]] = None,
     ):
         self.workdir = (workdir or Path.cwd()).resolve()
         self.interactive = interactive
@@ -181,7 +182,15 @@ class AgentEngine:
 
         # 5. 装配生命周期切面钩子 (AOP)
         self.trajectory_hook = TrajectoryHook(runs_dir=self.session.runs_dir)
-        self.permission_hook = PermissionHook(workdir=self.workdir, interactive=self.interactive)
+        self.permission_hook = PermissionHook(
+            workdir=self.workdir,
+            interactive=self.interactive,
+            readonly_mcp_tools=(
+                self.mcp_tool.auto_approved_tools
+                if readonly_mcp_tools is None
+                else readonly_mcp_tools
+            ),
+        )
         has_bg_work = lambda: (
             self.job_manager.has_running_jobs() or self.team_runtime.has_active_teammates()
         )
@@ -337,6 +346,49 @@ class AgentEngine:
                 await self.client.close()
             except Exception as e:
                 logger.warning(f"[AgentEngine] 关闭 DashScopeClient 异常: {e}")
+
+    # ------------------------------------------------------------------
+    # 宿主控制面 (Host Control Plane)
+    # ------------------------------------------------------------------
+
+    def get_status(self) -> str:
+        """返回 OS 运行时全景状态快照"""
+        jobs = self.job_manager.list_jobs()
+        running_jobs = sum(1 for j in jobs if j.status.value == "running")
+        unnotified_jobs = int(self.job_manager.has_unnotified_completions())
+        crons = self.cron_scheduler.list_jobs()
+        pending_crons = sum(1 for c in crons if c.pending_delivery)
+        connected_mcp = sorted(self.mcp_tool.clients.keys())
+        mcp_summary = ", ".join(connected_mcp) if connected_mcp else "(none)"
+        active_teammates = sum(
+            1 for t in self.team_runtime.teammates.values() if t.status != "stopped"
+        )
+
+        lines = [
+            "=== triumph-agent OS Status ===",
+            f"Session ID: {self.session.session_id}",
+            f"Workdir: {self.workdir}",
+            f"Context Messages: {len(self.session_messages)}",
+            f"Tokens: {self.session_total_tokens} / {self.max_total_tokens}",
+            f"MCP Servers (connected): {mcp_summary}",
+            f"Jobs: total={len(jobs)}, running={running_jobs}, pending_notify={unnotified_jobs}",
+            f"Cron: total={len(crons)}, pending_delivery={pending_crons}",
+            f"Teammates (active): {active_teammates}",
+            self.team_runtime.list_teammates(),
+            "Worktrees:",
+            self.worktree_manager.list_worktrees(),
+            "Goal:",
+            self.goal_controller.status(current_tokens=self.session_total_tokens),
+        ]
+        return "\n".join(lines)
+
+    def remove_worktree(self, name: str, discard_changes: bool = False) -> str:
+        """宿主侧安全移除 Worktree 目录（自动校验活跃队友租约）"""
+        return self.worktree_manager.remove(
+            name=name,
+            discard_changes=discard_changes,
+            active_assignments=self.team_runtime.assignments,
+        )
 
     # ------------------------------------------------------------------
     # 核心执行入口

@@ -51,7 +51,9 @@ def print_banner(session: SessionContext) -> None:
         "提示: 支持跨进程 MCP 标准协议工具扩展 (connect_mcp，内置服务: system_info)。\n"
         "提示: 输入 /clear 重置会话上下文并开启全新 Session 空间。\n"
         "提示: 输入 /memory 查看当前持久化知识库目录。\n"
+        "提示: 输入 /status 查看当前 OS 运行时全景状态快照。\n"
         "提示: 输入 /worktrees 查看当前 Git Worktree 隔离工作区列表。\n"
+        "提示: 输入 /worktree-rm <name> [--force] 由宿主安全移除已完成的 Worktree。\n"
         "提示: 输入 /goal <条件> 设定目标闭环（/goal 查看状态，/goal clear 清除）。\n"
         "提示: 输入 q 或 exit 退出程序。\n"
     )
@@ -125,8 +127,22 @@ async def main() -> None:
                         print("\n[当前长期记忆目录为空]")
                     continue
 
+                if lower_cmd in ("/status", "status"):
+                    print(f"\n{engine.get_status()}")
+                    continue
+
                 if lower_cmd in ("/worktrees", "worktrees"):
                     print(f"\n[当前 Git Worktree 隔离工作区]:\n{engine.worktree_manager.list_worktrees()}")
+                    continue
+
+                if lower_cmd == "/worktree-rm" or lower_cmd.startswith("/worktree-rm "):
+                    parts = stripped_cmd.split()
+                    if len(parts) < 2:
+                        print("\n用法: /worktree-rm <worktree_name> [--force]")
+                        continue
+                    wt_name = parts[1]
+                    force = "--force" in parts[2:]
+                    print(f"\n{engine.remove_worktree(wt_name, discard_changes=force)}")
                     continue
 
                 if lower_cmd == "/goal" or lower_cmd.startswith("/goal "):

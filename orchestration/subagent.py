@@ -17,7 +17,7 @@ triumph-agent 子智能体调度与物理上下文隔离引擎 (Subagent Engine)
 import time
 import uuid
 from pathlib import Path
-from typing import Optional
+from typing import Iterable, Optional
 from loguru import logger
 
 from client import DashScopeClient
@@ -28,6 +28,19 @@ from runtime.state import AgentState, AgentStatus, current_run_id_var
 from runtime.event import TrajectoryHook
 from security.permission import PermissionHook
 from tools.registry import ToolRegistry
+
+
+DEFAULT_EXCLUDED_TOOLS: frozenset[str] = frozenset({
+    "subagent",
+    "spawn_teammate",
+    "review_plan",
+    "request_shutdown",
+    "request_plan",
+    "send_message",
+    "create_worktree",
+    "schedule_cron",
+    "cancel_cron",
+})
 
 
 SUBAGENT_SYSTEM_PROMPT = (
@@ -71,11 +84,17 @@ class SubAgentTool:
         default_max_steps: int = 10,
         workdir: Optional[Path] = None,
         runs_dir: Optional[Path] = None,
+        excluded_tools: Optional[Iterable[str]] = None,
     ):
         self.client = client
         self.default_max_steps = default_max_steps
         self._workdir = workdir.resolve() if workdir else None
         self._runs_dir = runs_dir.resolve() if runs_dir else None
+        self.excluded_tools: frozenset[str] = (
+            frozenset(excluded_tools) | {self.name}
+            if excluded_tools is not None
+            else DEFAULT_EXCLUDED_TOOLS | {self.name}
+        )
         self.parent_registry: Optional[ToolRegistry] = None
 
     @property
@@ -147,8 +166,8 @@ class SubAgentTool:
             f"[Subagent Started] 启动子智能体 | SubRunID: {sub_run_id} | ParentRunID: {effective_parent_id} | 步数上限: {steps_limit} | 任务: {prompt[:60]}..."
         )
 
-        # 3. 严格派生隔离的工具集（精准剥离自身 1 个工具，杜绝递归死锁）
-        sub_registry = self.parent_registry.fork(exclude={self.name})
+        # 3. 严格派生隔离的工具集（排除自身及高权限全局编排工具）
+        sub_registry = self.parent_registry.fork(exclude=self.excluded_tools)
 
         # 4. 为子智能体装配独立的轻量切面总线
         sub_hooks = HookManager()
