@@ -102,7 +102,7 @@ pytest -q
 ```text
 triumph-agent/
 ├── .env.example          # 环境变量脱敏模板
-├── AGENT_HARNESS_LEARNING_ROADMAP.md # 架构师成长路线图与演进蓝图
+├── ROADMAP.md        # 架构师成长路线图与演进蓝图
 ├── client.py             # 原生 HTTPX 客户端（重试/降级/json_repair）
 ├── engine.py             # AgentEngine 集成操作系统内核（总装配与生命周期治理）
 ├── main.py               # 薄 CLI 交互外壳（斜杠命令与信号捕获）
