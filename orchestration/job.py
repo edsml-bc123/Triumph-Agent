@@ -31,7 +31,7 @@ from dataclasses import dataclass, field
 from datetime import datetime, timedelta, timezone
 from enum import Enum
 from pathlib import Path
-from typing import Any, Dict, List, Optional, TextIO
+from typing import Any, Callable, Dict, List, Optional, TextIO
 from loguru import logger
 
 from runtime.hooks import HookManager
@@ -88,9 +88,15 @@ class JobManager:
     负责非阻塞派生独立进程组、监控作业退出、清理孤儿进程以及归档日志。
     """
 
-    def __init__(self, workdir: Path, runs_dir: Optional[Path] = None):
+    def __init__(
+        self,
+        workdir: Path,
+        runs_dir: Optional[Path] = None,
+        on_complete: Optional[Callable[[BackgroundJob], None]] = None,
+    ):
         self.workdir = workdir.resolve()
         self.runs_dir = (runs_dir or (self.workdir / "runs")).resolve()
+        self.on_complete = on_complete
         self.jobs: Dict[str, BackgroundJob] = {}
         self._counter: int = 0
         self._lock = threading.Lock()
@@ -194,6 +200,11 @@ class JobManager:
             logger.debug(
                 f"[JobManager] 后台作业已退出 | ID: {job_id} | Code: {exit_code} | Status: {job.status.value}"
             )
+            if self.on_complete is not None:
+                try:
+                    self.on_complete(job)
+                except Exception as cb_err:
+                    logger.warning(f"[JobManager] on_complete 回调执行异常: {cb_err}")
         except Exception as e:
             logger.warning(f"[JobManager] 监控作业 {job_id} 出现异常: {e}")
 
@@ -222,6 +233,25 @@ class JobManager:
         """检查当前是否存在仍在运行中的后台作业"""
         with self._lock:
             return any(j.status == JobStatus.RUNNING for j in self.jobs.values())
+
+    def has_unnotified_completions(self) -> bool:
+        """检查是否存在已完成/失败/被终止但尚未通知模型的后台作业"""
+        with self._lock:
+            return any(
+                jid not in self._notified_job_ids
+                and j.status in (JobStatus.COMPLETED, JobStatus.FAILED, JobStatus.KILLED)
+                for jid, j in self.jobs.items()
+            )
+
+    def reset_session(self, runs_dir: Path) -> None:
+        """会话轮转时关闭遗留作业并重置日志目录与内存登记表"""
+        self.shutdown_all()
+        with self._lock:
+            self.runs_dir = runs_dir.resolve()
+            self.jobs.clear()
+            self._subprocesses.clear()
+            self._notified_job_ids.clear()
+            self._counter = 0
 
     def kill(self, job_id: str) -> bool:
         """

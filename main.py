@@ -1,13 +1,12 @@
 """
-triumph-agent 交互式 CLI 终端入口 (Main Entrypoint)
-=====================================================
-双循环架构中的【外层会话循环 (Outer Session Loop)】：
-1. 负责监听人类控制台输入，支持交互式对话与快捷退出；
-2. 保持跨任务的工具环境沙箱与底层长连接复用；
-3. 使用 loguru 进行结构化日志记录与可观测性管理。
+triumph-agent 交互式 CLI 终端外壳 (Thin CLI Adapter)
+====================================================
+只负责终端交互、Banner/提示展示、斜杠命令路由与信号捕获；
+全部子系统装配、会话生命周期、事件唤醒与并发控制已下沉至 runtime.engine.AgentEngine。
 """
 
 import asyncio
+import signal
 import sys
 from pathlib import Path
 from loguru import logger
@@ -27,52 +26,15 @@ try:
 except ImportError:
     pass
 
-from client import DashScopeClient
-from context import BudgetHook, CompactorHook, ContextCompactor, CompactionConfig, CompactTool
-from goal import GoalController, GoalHook, PromptGoalEvaluator
-from memory import MemoryHook, MemoryManager
-from orchestration import (
-    CronHook,
-    CronScheduler,
-    CronTool,
-    DAGTaskTool,
-    JobHook,
-    JobManager,
-    JobTool,
-    SubAgentTool,
-    TaskStore,
-    TeamHook,
-    TeamRuntime,
-    TeamTool,
-    WorktreeManager,
-    WorktreeTool,
-)
-from runtime import (
-    AgentLoop,
-    AgentState,
-    AgentStatus,
-    HookManager,
-    SessionContext,
-    TrajectoryHook,
-    async_read_terminal_input,
-)
-from security import PermissionHook
-from mcp import MCPTool
-from skills import SkillLoader, SkillTool
-from tools import BuiltinTool, ToolRegistry
-from workflow import (
-    DashScopeAgentRunner,
-    WorkflowRuntime,
-    WorkflowTool,
-    create_default_workflow_registry,
-)
+from engine import AgentEngine
+from runtime import SessionContext, async_read_terminal_input, disable_bracketed_paste
 
 
-def print_banner(session: SessionContext):
+def print_banner(session: SessionContext) -> None:
     banner = (
         "\n" + "=" * 68 + "\n"
-        "  triumph-agent v0.2 (Mini Coding Agent Runtime)\n"
-        "  基于阿里云百炼原生协议 + 显式状态机 + 权限审计 + 预算熔断 + 渐进式压缩 + 三层记忆 + 技能加载\n"
+        "  triumph-agent v0.3 (V6.1 Integrated Agent Engine)\n"
+        "  基于 AgentEngine 内核 + 四路异步唤醒 + 前后台权限隔离 + 全量 Session 级联治理\n"
         + "=" * 68 + "\n"
         f"  [当前会话 ID]: {session.session_id}\n"
         f"  [会话任务看板]: {session.tasks_dir.relative_to(session.workdir)}\n"
@@ -84,7 +46,7 @@ def print_banner(session: SessionContext):
         "提示: 支持 Git Worktree 物理隔离工作区 (create_worktree / list_worktrees)。\n"
         "提示: 支持确定性工作流编排与断点续跑 (run_workflow，内置: review-changes)。\n"
         "提示: 支持 DAG 拓扑多任务拆解编排 (create_task / claim_task / list_tasks)。\n"
-        "提示: 支持后台异步作业托管 (run_in_background + list_jobs)。\n"
+        "提示: 支持后台异步作业托管 (run_in_background + list_jobs，完成自动唤醒)。\n"
         "提示: 支持专业技能渐进式按需加载 (load_skill)。\n"
         "提示: 支持跨进程 MCP 标准协议工具扩展 (connect_mcp，内置服务: system_info)。\n"
         "提示: 输入 /clear 重置会话上下文并开启全新 Session 空间。\n"
@@ -96,218 +58,90 @@ def print_banner(session: SessionContext):
     print(banner)
 
 
-async def main():
-    # 初始化工作区与会话作用域 (Session Context)
+async def main() -> None:
     workdir = Path.cwd()
-    session = SessionContext(workdir=workdir)
-    print_banner(session)
+    stop_event = asyncio.Event()
+    loop = asyncio.get_running_loop()
 
-    async with DashScopeClient() as client:
-        registry = ToolRegistry(workdir=workdir)
-        job_manager = JobManager(workdir=workdir, runs_dir=session.runs_dir)
-        task_store = TaskStore(workdir=workdir, tasks_dir=session.tasks_dir)
-        skill_loader = SkillLoader(skills_dir=workdir / "skills")
-
-        # 工业级生产梯度参数
-        compactor_cfg = CompactionConfig(
-            max_single_tool_output_chars=20_000,
-            preview_chars=1200,
-            max_history_messages=30,
-            keep_recent_tool_results=2,
-            soft_threshold_chars=35_000,
-            hard_threshold_chars=80_000,
-        )
-        compactor = ContextCompactor(workdir=workdir, config=compactor_cfg, base_runs_dir=session.runs_dir)
-
-        cron_scheduler = CronScheduler(storage_path=session.session_dir / "crons.json")
-        worktree_manager = WorktreeManager(workdir=workdir, task_store=task_store)
-        goal_evaluator = PromptGoalEvaluator(client=client)
-        goal_controller = GoalController(
-            evaluator=goal_evaluator,
-            events_path=session.session_dir / "goal_events.jsonl",
-        )
-        workflow_registry = create_default_workflow_registry()
-        workflow_runtime = WorkflowRuntime(
-            registry=workflow_registry,
-            runner=DashScopeAgentRunner(client=client),
-            workflows_dir=session.workflows_dir,
-            workdir=workdir,
-        )
-        team_runtime = TeamRuntime(
-            client=client,
-            task_store=task_store,
-            workdir=workdir,
-            mailboxes_dir=session.mailboxes_dir,
-            runs_dir=session.runs_dir,
-            cwd_resolver=worktree_manager.resolve_task_cwd,
-        )
-
-        registry.register_plugin(BuiltinTool(workdir=workdir, job_manager=job_manager))
-        registry.register_plugin(JobTool(manager=job_manager))
-        registry.register_plugin(DAGTaskTool(store=task_store))
-        registry.register_plugin(SubAgentTool(client=client))
-        registry.register_plugin(SkillTool(loader=skill_loader))
-        registry.register_plugin(MCPTool.from_config(workdir / "mcp.json", workdir=workdir))
-        registry.register_plugin(CompactTool(compactor=compactor, client=client))
-        registry.register_plugin(CronTool(scheduler=cron_scheduler))
-        registry.register_plugin(TeamTool(runtime=team_runtime))
-        registry.register_plugin(WorktreeTool(manager=worktree_manager))
-        registry.register_plugin(WorkflowTool(runtime=workflow_runtime))
-
-        memory_mgr = MemoryManager(workdir=workdir)
-
-        has_bg_work = lambda: job_manager.has_running_jobs() or team_runtime.has_active_teammates()
-
-        hooks = HookManager()
-        hooks.register_plugin(TrajectoryHook(runs_dir=session.runs_dir))
-        hooks.register_plugin(PermissionHook(workdir=workdir, interactive=True))
-        hooks.register_plugin(BudgetHook(max_total_tokens=250000))
-        hooks.register_plugin(CompactorHook(compactor=compactor, client=client))
-        hooks.register_plugin(MemoryHook(manager=memory_mgr, client=client))
-        hooks.register_plugin(JobHook(manager=job_manager))
-        hooks.register_plugin(CronHook(scheduler=cron_scheduler))
-        hooks.register_plugin(TeamHook(runtime=team_runtime))
-        hooks.register_plugin(GoalHook(controller=goal_controller, background_check=has_bg_work))
-
-        loop_engine = AgentLoop(
-            client=client,
-            registry=registry,
-            hooks=hooks,
-            skill_loader=skill_loader,
-        )
-
-        # 外层会话循环 (Outer Loop) - 维护连续的多轮会话历史 (Session Context)
-        session_messages: list[dict] = []
-        session_total_tokens: int = 0
-
+    for sig in (signal.SIGINT, signal.SIGTERM):
         try:
-            while True:
-                # 异步可中断读取终端输入：每 50ms 让出一次 CPU，支持检测定时任务到期或团队事件到达
+            loop.add_signal_handler(sig, stop_event.set)
+        except NotImplementedError:
+            pass
+
+    try:
+        async with AgentEngine(workdir=workdir, interactive=True) as engine:
+            print_banner(engine.session)
+
+            while not stop_event.is_set():
                 user_input = await async_read_terminal_input(
                     prompt="\ntriumph >> ",
-                    interrupt_check=lambda: cron_scheduler.has_pending_jobs() or team_runtime.has_lead_events(),
+                    interrupt_check=lambda: stop_event.is_set() or engine.has_pending_events(),
                 )
 
-                is_cron = False
-                is_team_event = False
+                if stop_event.is_set():
+                    logger.info("接收到系统终止信号，triumph-agent 正在安全退出。")
+                    break
+
                 if user_input is None:
-                    if cron_scheduler.has_pending_jobs():
-                        is_cron = True
+                    source = engine.next_pending_event_source()
+                    if source == "cron":
                         print("\n\n[定时任务自动唤醒] 检测到到期定时任务，立即自主执行...")
-                    elif team_runtime.has_lead_events():
-                        is_team_event = True
+                        await engine.run_turn(trigger_source="cron")
+                        continue
+                    if source == "team":
                         print("\n\n[团队事件自动唤醒] 收到队友回传事件，Lead 自动恢复调度...")
+                        await engine.run_turn(trigger_source="team")
+                        continue
+                    if source == "job":
+                        print("\n\n[后台作业自动唤醒] 检测到后台作业已完成，正在汇总结果...")
+                        await engine.run_turn(trigger_source="job")
+                        continue
+
+                    logger.info("接收到中断退出信号，triumph-agent 正在安全退出。")
+                    break
+
+                stripped_cmd = user_input.strip()
+                if not stripped_cmd:
+                    continue
+
+                lower_cmd = stripped_cmd.lower()
+                if lower_cmd in ("q", "quit", "exit"):
+                    logger.info("用户主动退出，再见！")
+                    break
+
+                if lower_cmd in ("/clear", "clear"):
+                    session = await engine.reset_session()
+                    print(f"\n[已重置并开启全新 Session 空间]: {session.session_id}")
+                    print(f"  [新任务看板]: {session.tasks_dir.relative_to(session.workdir)}")
+                    print(f"  [新轨迹目录]: {session.runs_dir.relative_to(session.workdir)}")
+                    continue
+
+                if lower_cmd in ("/memory", "memory"):
+                    index_text = engine.memory_mgr.storage.read_index()
+                    if index_text:
+                        print(f"\n[当前长期记忆目录]:\n{index_text}")
                     else:
-                        logger.info("接收到中断退出信号，triumph-agent 正在安全退出。")
-                        break
+                        print("\n[当前长期记忆目录为空]")
+                    continue
 
-                if not is_cron and not is_team_event:
-                    if not user_input.strip():
-                        continue
+                if lower_cmd in ("/worktrees", "worktrees"):
+                    print(f"\n[当前 Git Worktree 隔离工作区]:\n{engine.worktree_manager.list_worktrees()}")
+                    continue
 
-                    if user_input.lower() in ("q", "quit", "exit"):
-                        logger.info("用户主动退出，再见！")
-                        break
-
-                    if user_input.lower() in ("/clear", "clear"):
-                        await team_runtime.shutdown_all()
-                        session_messages.clear()
-                        session_total_tokens = 0
-                        session.reset()
-                        # 重建 session 作用域下的 task_store 与 team_runtime，开启崭新看板
-                        task_store.tasks_dir = session.tasks_dir
-                        task_store.tasks_dir.mkdir(parents=True, exist_ok=True)
-                        team_runtime.reset_session(
-                            mailboxes_dir=session.mailboxes_dir,
-                            runs_dir=session.runs_dir,
-                        )
-                        goal_controller.clear(reason="session_reset")
-                        goal_controller.events_path = session.session_dir / "goal_events.jsonl"
-                        workflow_runtime.reset_session(session.workflows_dir)
-                        print(f"\n[已重置并开启全新 Session 空间]: {session.session_id}")
-                        print(f"  [新任务看板]: {session.tasks_dir.relative_to(session.workdir)}")
-                        print(f"  [新轨迹目录]: {session.runs_dir.relative_to(session.workdir)}")
-                        continue
-
-                    if user_input.lower() in ("/memory", "memory"):
-                        index_text = memory_mgr.storage.read_index()
-                        if index_text:
-                            print(f"\n[当前长期记忆目录]:\n{index_text}")
-                        else:
-                            print("\n[当前长期记忆目录为空]")
-                        continue
-
-                    if user_input.lower() in ("/worktrees", "worktrees"):
-                        print(f"\n[当前 Git Worktree 隔离工作区]:\n{worktree_manager.list_worktrees()}")
-                        continue
-
-                    stripped_cmd = user_input.strip()
-                    if stripped_cmd.lower() == "/goal" or stripped_cmd.lower().startswith("/goal "):
-                        raw_arg = stripped_cmd[5:].strip()
-                        feedback, new_goal = goal_controller.handle_command(
-                            raw_arg, current_tokens=session_total_tokens
-                        )
-                        print(f"\n{feedback}")
-                        if new_goal is None:
-                            continue
-                        user_input = new_goal
-
-                # 统一执行链路：为当前任务初始化独立的 AgentState，继承多轮会话历史
-                state = AgentState(max_steps=20)
-                if session_messages:
-                    state.messages.extend(session_messages)
-
-                # 仅在必要时根据触发源定制目标与入参
-                if is_cron:
-                    state.current_goal = "执行已到期的定时调度任务"
-                    task_desc = "定时任务"
-                elif is_team_event:
-                    events = team_runtime.consume_lead_inbox()
-                    if not events:
-                        continue
-                    state.add_user_message(team_runtime.format_lead_events(events))
-                    state.current_goal = "处理团队队友回传事件并继续协调推进"
-                    task_desc = "团队事件"
-                else:
-                    state.add_user_message(user_input)
-                    state.current_goal = user_input
-                    task_desc = "用户指令任务"
-
-                logger.info("启动{} | Run ID: {} | 携带历史上下文: {} 条消息", task_desc, state.run_id, len(session_messages))
-                start_time = asyncio.get_event_loop().time()
-
-                try:
-                    # 唤醒内层 ReAct 自主执行循环
-                    await loop_engine.run(state)
-                except Exception as e:
-                    state.mark_failed(f"未知异常中断: {e}")
-                    logger.error("运行时出现未捕获异常: {}", e)
-
-                elapsed = asyncio.get_event_loop().time() - start_time
-                session_total_tokens += state.total_tokens
-
-                # 结构化输出执行报告与会话状态延续
-                if state.status == AgentStatus.SUCCESS:
-                    # 成功后将本轮产生的最新上下文平滑继承至会话历史中
-                    session_messages = list(state.messages)
-                    logger.success(
-                        "{}执行成功 | 步数: {} | 耗时: {:.2f}s | Token开销: {} | 当前会话上下文深度: {} 条",
-                        task_desc,
-                        state.step_count,
-                        elapsed,
-                        state.total_tokens,
-                        len(session_messages),
+                if lower_cmd == "/goal" or lower_cmd.startswith("/goal "):
+                    raw_arg = stripped_cmd[5:].strip()
+                    feedback, new_goal = engine.goal_controller.handle_command(
+                        raw_arg, current_tokens=engine.session_total_tokens
                     )
-                else:
-                    logger.error(
-                        "{}执行中断/失败 | 状态: {} | 步数: {} | 错误: {}",
-                        task_desc,
-                        state.status.value,
-                        state.step_count,
-                        state.last_error,
-                    )
-        finally:
-            await registry.close()
+                    print(f"\n{feedback}")
+                    if new_goal is None:
+                        continue
+                    user_input = new_goal
+
+                await engine.run_turn(user_input=user_input)
+    finally:
+        disable_bracketed_paste()
 
 
 if __name__ == "__main__":

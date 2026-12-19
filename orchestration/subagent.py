@@ -94,6 +94,10 @@ class SubAgentTool:
             return self._runs_dir
         return (self.workdir / "runs").resolve()
 
+    def reset_session(self, runs_dir: Path) -> None:
+        """会话轮转时同步切换子智能体运行轨迹目录"""
+        self._runs_dir = runs_dir.resolve()
+
     def register_to(self, registry: ToolRegistry) -> None:
         """
         统一挂载到 ToolRegistry (对齐 HookPlugin 协议)

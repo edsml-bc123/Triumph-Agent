@@ -18,7 +18,7 @@ import threading
 from dataclasses import dataclass, field
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
-from typing import Any, Dict, List, Optional
+from typing import Any, Callable, Dict, List, Optional
 from loguru import logger
 
 from runtime.hooks import HookManager
@@ -199,8 +199,13 @@ class CronScheduler:
     - 使用原子临时文件 + os.replace 进行持久化。
     """
 
-    def __init__(self, storage_path: Optional[Path] = None):
+    def __init__(
+        self,
+        storage_path: Optional[Path] = None,
+        on_due: Optional[Callable[[List[CronJob]], None]] = None,
+    ):
         self.storage_path = storage_path
+        self.on_due = on_due
         self._scheduled_jobs: Dict[str, CronJob] = {}
         self._cron_queue: List[CronJob] = []
         self._lock = threading.RLock()
@@ -209,6 +214,15 @@ class CronScheduler:
 
         if self.storage_path:
             self._load_durable_jobs()
+
+    def reset_session(self, storage_path: Optional[Path]) -> None:
+        """会话轮转时切换持久化路径并重置任务表与待交付队列"""
+        with self._lock:
+            self.storage_path = storage_path
+            self._scheduled_jobs.clear()
+            self._cron_queue.clear()
+            if self.storage_path:
+                self._load_durable_jobs()
 
     # --- 基础查询与管理 ---
 
@@ -333,6 +347,12 @@ class CronScheduler:
                     self._cron_queue.append(job)
                     newly_due.append(job)
                     logger.info(f"[CronScheduler] 任务到期入队: {job.id} ({job.prompt[:40]})")
+
+        if newly_due and self.on_due is not None:
+            try:
+                self.on_due(newly_due)
+            except Exception as cb_err:
+                logger.warning(f"[CronScheduler] on_due 回调执行异常: {cb_err}")
 
         return newly_due
 
@@ -592,13 +612,15 @@ class CronTool:
     向大模型暴露 schedule_cron, list_crons, cancel_cron 三大工具
     """
 
-    def __init__(self, scheduler: Optional[CronScheduler] = None, storage_path: Optional[Path] = None):
+    def __init__(
+        self,
+        scheduler: Optional[CronScheduler] = None,
+        storage_path: Optional[Path] = None,
+    ):
         self.scheduler = scheduler or CronScheduler(storage_path=storage_path)
 
     def register_to(self, registry: ToolRegistry) -> None:
-        """向注册表注册工具，并自动拉起后台心跳守护线程"""
-        # 挂载即启动：自动拉起独立后台守护线程
-        self.scheduler.start()
+        """向注册表注册定时任务工具（后台心跳线程生命周期由宿主显式管理）"""
 
         # 1. 注册 schedule_cron
         registry.register(

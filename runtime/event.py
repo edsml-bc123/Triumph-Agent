@@ -111,6 +111,11 @@ class TrajectoryHook:
         self.runs_dir = runs_dir
         self._recorder: Optional[TrajectoryRecorder] = None
 
+    def reset_session(self, runs_dir: Path) -> None:
+        """会话轮转时切换轨迹落盘根目录并清空当前记录器引用"""
+        self.runs_dir = runs_dir.resolve()
+        self._recorder = None
+
     def register_to(self, manager: HookManager) -> None:
         """显式向 HookManager 注册生命周期回调"""
         manager.register("UserPromptSubmit", self.on_user_prompt_submit)

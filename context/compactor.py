@@ -77,6 +77,10 @@ class ContextCompactor:
         self.base_runs_dir = (base_runs_dir or (self.workdir / "runs")).resolve()
         self.config = config or CompactionConfig()
 
+    def reset_session(self, base_runs_dir: Path) -> None:
+        """会话轮转时同步切换压缩产物落盘根目录"""
+        self.base_runs_dir = base_runs_dir.resolve()
+
     def get_run_dirs(self, run_id: Optional[str] = None) -> Tuple[Path, Path]:
         """
         根据 run_id 获取该次任务专属的存储目录 (完全杜绝根目录污染与多任务冲突)：

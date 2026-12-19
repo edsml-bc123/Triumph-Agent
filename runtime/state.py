@@ -97,6 +97,10 @@ class AgentState:
     current_goal: Optional[str] = None   # 明确的完成条件描述
     consecutive_blocks: int = 0          # 本轮 Run 内被裁判模型拦截的次数统计
 
+    # 执行模式与唤醒来源（前后台权限隔离）
+    interactive: bool = True             # 是否允许终端交互式权限确认
+    trigger_source: str = "user"         # "user" | "cron" | "team" | "job"
+
     # ------------------------------------------------------------------
     # 状态转移原子方法 (State Transition Methods)
     # ------------------------------------------------------------------

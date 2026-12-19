@@ -67,17 +67,40 @@ class MessageBus:
     每个 Agent 拥有独立 JSONL 收件箱文件，读取即消费并删除。
     """
 
-    def __init__(self, mailboxes_dir: Path):
+    def __init__(
+        self,
+        mailboxes_dir: Path,
+        on_lead_message: Optional[Callable[[Dict[str, Any]], None]] = None,
+    ):
         self.mailboxes_dir = mailboxes_dir.resolve()
+        self.on_lead_message = on_lead_message
         self._lock = threading.RLock()
         self._events: Dict[str, asyncio.Event] = {}
+        self._loops: Dict[str, asyncio.AbstractEventLoop] = {}
 
     def _get_event(self, agent: str) -> asyncio.Event:
         ev = self._events.get(agent)
         if ev is None:
             ev = asyncio.Event()
             self._events[agent] = ev
+        try:
+            self._loops[agent] = asyncio.get_running_loop()
+        except RuntimeError:
+            pass
         return ev
+
+    def _signal_event_threadsafe(self, agent: str, ev: asyncio.Event) -> None:
+        """安全触发 asyncio.Event.set()：跨线程时通过 call_soon_threadsafe 唤醒事件循环"""
+        loop = self._loops.get(agent)
+        if loop is not None and not loop.is_closed():
+            try:
+                running_loop = asyncio.get_running_loop()
+            except RuntimeError:
+                running_loop = None
+            if running_loop is not loop:
+                loop.call_soon_threadsafe(ev.set)
+                return
+        ev.set()
 
     def _path(self, agent: str) -> Path:
         _validate_mailbox_name(agent)
@@ -112,7 +135,12 @@ class MessageBus:
                 handle.write(json.dumps(msg, ensure_ascii=False) + "\n")
             ev = self._events.get(to_agent)
             if ev is not None:
-                ev.set()
+                self._signal_event_threadsafe(to_agent, ev)
+        if to_agent == "lead" and self.on_lead_message is not None:
+            try:
+                self.on_lead_message(msg)
+            except Exception as cb_err:
+                logger.warning(f"[MessageBus] on_lead_message 回调执行异常: {cb_err}")
         return msg
 
     def peek(self, agent: str) -> bool:
@@ -323,6 +351,7 @@ class TeamRuntime:
         runs_dir: Path,
         idle_scan_interval: float = 0.3,
         cwd_resolver: Optional[CwdResolver] = None,
+        on_lead_event: Optional[Callable[[Dict[str, Any]], None]] = None,
     ):
         self.client = client
         self.task_store = task_store
@@ -331,8 +360,9 @@ class TeamRuntime:
         self.runs_dir = runs_dir.resolve()
         self.idle_scan_interval = idle_scan_interval
         self.cwd_resolver: CwdResolver = cwd_resolver or (lambda _task: (self.workdir, None))
+        self._on_lead_event = on_lead_event
 
-        self.bus = MessageBus(self.mailboxes_dir)
+        self.bus = MessageBus(self.mailboxes_dir, on_lead_message=self._on_lead_event)
         self.protocols = ProtocolTracker()
         self.teammates: Dict[str, TeammateInfo] = {}
         self.assignments: Dict[str, Dict[str, Any]] = {}
@@ -344,7 +374,7 @@ class TeamRuntime:
         """会话轮转时重置邮箱与轨迹目录"""
         self.mailboxes_dir = mailboxes_dir.resolve()
         self.runs_dir = runs_dir.resolve()
-        self.bus = MessageBus(self.mailboxes_dir)
+        self.bus = MessageBus(self.mailboxes_dir, on_lead_message=self._on_lead_event)
         self.protocols = ProtocolTracker()
         self.teammates.clear()
         self.assignments.clear()

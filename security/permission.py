@@ -14,8 +14,10 @@ triumph-agent 权限审计与策略拦截引擎 (Security & Permission Engine)
 
 from __future__ import annotations
 
+import asyncio
 import re
 import sys
+import threading
 from enum import Enum
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Set
@@ -29,6 +31,9 @@ if str(_root_dir) not in sys.path:
 from loguru import logger
 from runtime.hooks import HookManager
 from runtime.state import AgentState
+
+
+_TERMINAL_PROMPT_LOCK = threading.Lock()
 
 
 class PermissionAction(str, Enum):
@@ -155,46 +160,54 @@ class PermissionHook:
 
     def ask_human_confirmation(self, tool_name: str, args: Dict[str, Any], reason: str) -> bool:
         """
-        在终端提示人类进行审计决策 [y/N]
+        在终端提示人类进行审计决策 [y/N]（内部加锁串行化，防止多协程/线程争抢 stdin）
         """
         if not self.interactive:
             # 非交互式环境（如无人值守单测/后台执行），默认保守拒绝
             logger.warning(f"[Permission Audit] 非交互模式下拦截操作: {reason}")
             return False
 
-        print("\n" + "-" * 60)
-        print("[安全审计提示] 检测到需要人类授权的工具调用:")
-        print(f"  工具名称: {tool_name}")
-        print(f"  调用参数: {args}")
-        print(f"  审查原因: {reason}")
-        print("-" * 60)
+        with _TERMINAL_PROMPT_LOCK:
+            print("\n" + "-" * 60)
+            print("[安全审计提示] 检测到需要人类授权的工具调用:")
+            print(f"  工具名称: {tool_name}")
+            print(f"  调用参数: {args}")
+            print(f"  审查原因: {reason}")
+            print("-" * 60)
 
-        # 清理终端输入流中可能残留的未消费脏输入，确保安全授权 100% 来自当下真实的物理敲击
-        try:
-            if hasattr(sys.stdin, "isatty") and sys.stdin.isatty():
-                import termios
-                termios.tcflush(sys.stdin, termios.TCIFLUSH)
-        except Exception:
-            pass
+            # 清理终端输入流中可能残留的未消费脏输入，确保安全授权 100% 来自当下真实的物理敲击
+            try:
+                if hasattr(sys.stdin, "isatty") and sys.stdin.isatty():
+                    import termios
+                    termios.tcflush(sys.stdin, termios.TCIFLUSH)
+            except Exception:
+                pass
 
-        try:
-            choice = input("是否允许该操作执行? [y/N]: ").strip().lower()
-            allowed = choice in ("y", "yes")
-            if allowed:
-                logger.info(f"[Permission Audit] 人类已授权执行: {tool_name}")
-            else:
-                logger.warning(f"[Permission Audit] 人类已拒绝执行: {tool_name}")
-            return allowed
-        except (EOFError, KeyboardInterrupt):
-            print()
-            logger.warning("[Permission Audit] 授权等待被中断，默认拒绝")
-            return False
+            try:
+                choice = input("是否允许该操作执行? [y/N]: ").strip().lower()
+                allowed = choice in ("y", "yes")
+                if allowed:
+                    logger.info(f"[Permission Audit] 人类已授权执行: {tool_name}")
+                else:
+                    logger.warning(f"[Permission Audit] 人类已拒绝执行: {tool_name}")
+                return allowed
+            except (EOFError, KeyboardInterrupt):
+                print()
+                logger.warning("[Permission Audit] 授权等待被中断，默认拒绝")
+                return False
 
-    def check(self, tool_name: str, args: Dict[str, Any], state: Optional[AgentState] = None) -> Optional[str]:
+    async def check(
+        self,
+        tool_name: str,
+        args: Dict[str, Any],
+        state: Optional[AgentState] = None,
+    ) -> Optional[str]:
         """
-        PreToolUse 钩子标准执行接口：
+        PreToolUse 钩子标准异步执行接口：
         - 放行返回 None
         - 阻断返回错误说明字符串（将直接回填给大模型）
+        - 前台交互轮次通过 asyncio.to_thread 执行授权，绝不冻结事件循环；
+        - 后台自动唤醒轮次 (state.interactive=False) 直接静默拒绝，绝不抢占 stdin。
         """
         action, reason = self.evaluate(tool_name, args)
 
@@ -203,7 +216,16 @@ class PermissionHook:
             return f"Permission Denied: {reason}"
 
         if action == PermissionAction.ASK:
-            allowed = self.ask_human_confirmation(tool_name, args, reason)
+            effective_interactive = self.interactive and (
+                state.interactive if state is not None else True
+            )
+            if not effective_interactive:
+                logger.warning(f"[Permission Audit] 非交互模式下拦截操作: {reason}")
+                return f"Permission Denied: Operation declined in non-interactive mode ({reason})"
+
+            allowed = await asyncio.to_thread(
+                self.ask_human_confirmation, tool_name, args, reason
+            )
             if not allowed:
                 return f"Permission Denied: Operation declined by user ({reason})"
             return None

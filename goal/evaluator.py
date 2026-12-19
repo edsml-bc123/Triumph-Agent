@@ -280,6 +280,11 @@ class GoalController:
         )
         return f"已清除 Goal: {old_cond}"
 
+    def reset_session(self, events_path: Optional[Path]) -> None:
+        """会话轮转时清除活跃目标并切换事件日志路径"""
+        self.clear(reason="session_reset")
+        self.events_path = events_path.resolve() if events_path is not None else None
+
     def status(self, current_tokens: int = 0) -> str:
         if self.active is None:
             return "当前没有活跃的 Goal。使用 `/goal <验收条件>` 设置目标。"

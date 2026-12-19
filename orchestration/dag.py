@@ -74,6 +74,12 @@ class TaskStore:
     def tasks_dir(self, val: Path) -> None:
         self.directory = val.resolve()
 
+    def reset_session(self, tasks_dir: Path) -> None:
+        """会话轮转时切换任务看板目录并确保目录存在"""
+        with self._lock:
+            self.directory = tasks_dir.resolve()
+            self.directory.mkdir(parents=True, exist_ok=True)
+
     def _root(self, create: bool = False) -> Path:
         """获取并校验任务存储根目录，防止逃逸工作区"""
         if create:

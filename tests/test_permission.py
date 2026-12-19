@@ -75,7 +75,8 @@ def test_permission_deny_security_boundary(sandbox_env):
     assert act == PermissionAction.DENY
 
 
-def test_permission_ask_non_interactive_fallback(sandbox_env):
+@pytest.mark.asyncio
+async def test_permission_ask_non_interactive_fallback(sandbox_env):
     """验证非交互模式下，潜在破坏性操作安全降级拦截 (ASK -> Deny Fallback)"""
     engine = PermissionHook(workdir=sandbox_env, interactive=False)
 
@@ -84,21 +85,21 @@ def test_permission_ask_non_interactive_fallback(sandbox_env):
     assert act == PermissionAction.ASK
 
     # check 接口直接阻断返回非 None
-    err = engine.check("write_file", {"path": "new.txt", "content": "data"})
+    err = await engine.check("write_file", {"path": "new.txt", "content": "data"})
     assert err is not None
     assert "Permission Denied" in err
 
     # 2. 普通文件删除指令进入 ASK
     act, reason = engine.evaluate("bash", {"command": "rm safe.txt"})
     assert act == PermissionAction.ASK
-    err = engine.check("bash", {"command": "rm safe.txt"})
+    err = await engine.check("bash", {"command": "rm safe.txt"})
     assert err is not None
     assert "Permission Denied" in err
 
     # 3. 验证 echo > file 重定向写操作被识别为 ASK
     act, reason = engine.evaluate("bash", {"command": 'echo "hello" > demo.txt'})
     assert act == PermissionAction.ASK
-    err = engine.check("bash", {"command": 'echo "hello" > demo.txt'})
+    err = await engine.check("bash", {"command": 'echo "hello" > demo.txt'})
     assert err is not None
     assert "Permission Denied" in err
 
