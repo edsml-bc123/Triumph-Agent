@@ -8,12 +8,15 @@ triumph-agent 阿里云百炼 (DashScope) 客户端封装
 4. 全面防御性异常处理，将网络闪断、HTTP 4xx/5xx 转为具象的业务异常。
 """
 
+import asyncio
 import os
+import random
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Dict, List, Optional
 from dotenv import load_dotenv
 import httpx
+from loguru import logger
 
 # 自动加载当前工程根目录下的 .env
 _env_path = Path(__file__).parent / ".env"
@@ -97,6 +100,10 @@ class LLMAPIError(Exception):
 # 3. 百炼客户端核心实现
 # ----------------------------------------------------------------------
 
+RETRYABLE_STATUS_CODES: frozenset[int] = frozenset({429, 503, 529})
+OVERLOAD_STATUS_CODES: frozenset[int] = frozenset({503, 529})
+
+
 class DashScopeClient:
     """
     阿里云百炼原生 Async HTTP 客户端
@@ -110,8 +117,11 @@ class DashScopeClient:
         api_key: Optional[str] = None,
         base_url: Optional[str] = None,
         default_model: Optional[str] = None,
+        fallback_model: Optional[str] = None,
         timeout: float = 180.0,
         connect_timeout: float = 15.0,
+        max_retries: int = 3,
+        retry_base_delay: float = 0.5,
     ):
         self.api_key = (api_key or os.getenv("ALIBABACLOUD_API_KEY") or "").strip()
         if not self.api_key or self.api_key == "your_dashscope_api_key_here":
@@ -124,6 +134,10 @@ class DashScopeClient:
 
         self.default_model = (default_model or os.getenv("DEFAULT_MODEL") or "qwen3.8-flash").strip()
         self.evaluator_model = (os.getenv("EVALUATOR_MODEL") or "qwen3.6-flash").strip()
+        raw_fallback = fallback_model if fallback_model is not None else os.getenv("FALLBACK_MODEL", "")
+        self.fallback_model: Optional[str] = raw_fallback.strip() or None
+        self.max_retries = max(0, max_retries)
+        self.retry_base_delay = max(0.0, retry_base_delay)
 
         # 初始化 HTTPX 异步客户端（连接池复用）
         self.timeout = httpx.Timeout(timeout, connect=connect_timeout)
@@ -175,46 +189,84 @@ class DashScopeClient:
         :param enable_thinking: 是否开启思考链 (如适用)
         :return: 规范化解析后的 LLMResponse 对象
         """
-        target_model = model or self.default_model
-
-        payload: Dict[str, Any] = {
-            "model": target_model,
-            "messages": messages,
-            "temperature": temperature,
-            "top_p": top_p,
-            "stream": False,
-            "enable_thinking": enable_thinking,
-            "n": 1,
-            **kwargs,
-        }
-
-        # 仅在传入 tools 时注入工具字段，保持 Payload 干净
-        if tools:
-            payload["tools"] = tools
-            payload["tool_choice"] = tool_choice
+        active_model = model or self.default_model
+        consecutive_overloads = 0
 
         headers = self._get_headers()
         client = await self.get_http_client()
 
-        try:
-            response = await client.post(self.completions_url, json=payload, headers=headers)
-        except httpx.RequestError as exc:
-            err_detail = str(exc).strip() or "读取超时 (ReadTimeout) 或对端连接断开"
-            raise LLMAPIError(f"百炼 API 网络请求异常 [{type(exc).__name__}]: {err_detail}") from exc
+        for attempt in range(self.max_retries + 1):
+            payload: Dict[str, Any] = {
+                "model": active_model,
+                "messages": messages,
+                "temperature": temperature,
+                "top_p": top_p,
+                "stream": False,
+                "enable_thinking": enable_thinking,
+                "n": 1,
+                **kwargs,
+            }
 
-        if response.status_code != 200:
+            # 仅在传入 tools 时注入工具字段，保持 Payload 干净
+            if tools:
+                payload["tools"] = tools
+                payload["tool_choice"] = tool_choice
+
+            try:
+                response = await client.post(self.completions_url, json=payload, headers=headers)
+            except httpx.RequestError as exc:
+                err_detail = str(exc).strip() or "读取超时 (ReadTimeout) 或对端连接断开"
+                if attempt < self.max_retries:
+                    delay = self.retry_base_delay * (2 ** attempt) + random.uniform(
+                        0.0, self.retry_base_delay * 0.5
+                    )
+                    logger.warning(
+                        f"[DashScopeClient] 网络异常 [{type(exc).__name__}]，"
+                        f"{delay:.2f}s 后第 {attempt + 1}/{self.max_retries} 次重试: {err_detail}"
+                    )
+                    await asyncio.sleep(delay)
+                    continue
+                raise LLMAPIError(
+                    f"百炼 API 网络请求异常 [{type(exc).__name__}]: {err_detail}"
+                ) from exc
+
+            if response.status_code == 200:
+                try:
+                    res_json = response.json()
+                except Exception as e:
+                    raise LLMAPIError(f"百炼 API 返回体无法解析为 JSON: {response.text}") from e
+                return self._parse_response(res_json)
+
+            if response.status_code in RETRYABLE_STATUS_CODES and attempt < self.max_retries:
+                if response.status_code in OVERLOAD_STATUS_CODES:
+                    consecutive_overloads += 1
+                    if (
+                        consecutive_overloads >= 2
+                        and self.fallback_model
+                        and active_model != self.fallback_model
+                    ):
+                        logger.warning(
+                            f"[DashScopeClient] 连续过载 ({response.status_code})，"
+                            f"自动降级模型: {active_model} -> {self.fallback_model}"
+                        )
+                        active_model = self.fallback_model
+                delay = self.retry_base_delay * (2 ** attempt) + random.uniform(
+                    0.0, self.retry_base_delay * 0.5
+                )
+                logger.warning(
+                    f"[DashScopeClient] HTTP {response.status_code} 瞬态异常，"
+                    f"{delay:.2f}s 后第 {attempt + 1}/{self.max_retries} 次重试 (model={active_model})"
+                )
+                await asyncio.sleep(delay)
+                continue
+
             raise LLMAPIError(
                 message=f"百炼 API 请求失败，状态码: {response.status_code}",
                 status_code=response.status_code,
                 response_text=response.text,
             )
 
-        try:
-            res_json = response.json()
-        except Exception as e:
-            raise LLMAPIError(f"百炼 API 返回体无法解析为 JSON: {response.text}") from e
-
-        return self._parse_response(res_json)
+        raise LLMAPIError(message="百炼 API 重试次数耗尽")
 
     def _parse_response(self, res_json: Dict[str, Any]) -> LLMResponse:
         """将原始 API JSON 报文转化为严谨的强类型 LLMResponse 对象"""

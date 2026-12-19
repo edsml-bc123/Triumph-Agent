@@ -28,11 +28,28 @@ if str(_root_dir) not in sys.path:
 import time
 from loguru import logger
 
-from client import DashScopeClient
+from client import DashScopeClient, LLMAPIError
 from runtime.hooks import HookManager
 from runtime.state import AgentState, current_run_id_var, current_state_var
 from skills.loader import SkillLoader
 from tools import ToolRegistry
+
+_CONTEXT_OVERFLOW_PATTERNS = (
+    "context_length_exceeded",
+    "maximum context length",
+    "prompt is too long",
+    "prompt too long",
+    "context length",
+    "range of input length",
+)
+
+
+def is_context_length_error(exc: Exception) -> bool:
+    """识别百炼 / OpenAI 兼容接口返回的 400 上下文长度超限错误"""
+    if not isinstance(exc, LLMAPIError) or exc.status_code != 400:
+        return False
+    blob = f"{exc.response_text or ''} {exc}".lower()
+    return any(pattern in blob for pattern in _CONTEXT_OVERFLOW_PATTERNS)
 # ----------------------------------------------------------------------
 # AgentLoop 核心执行引擎
 # ----------------------------------------------------------------------
@@ -121,16 +138,43 @@ class AgentLoop:
 
                 logger.info(f"[Loop Step {state.step_count}/{state.max_steps}] 模型推理中...")
 
-                # 向大模型发起推理请求（注入可用工具 Schema）
-                try:
-                    response = await self.client.chat_completion(
-                        messages=state.messages,
-                        tools=self.registry.get_tools_spec(),
-                    )
-                except Exception as e:
-                    state.mark_failed(f"通信异常：大模型 API 请求中断: {e}")
-                    logger.error(f"[API Error] {state.last_error}")
+                # 向大模型发起推理请求（注入可用工具 Schema），支持单轮 1 次 Reactive Compaction 自愈
+                reactive_compacted = False
+                response = None
+                while True:
+                    try:
+                        response = await self.client.chat_completion(
+                            messages=state.messages,
+                            tools=self.registry.get_tools_spec(),
+                        )
+                        break
+                    except Exception as e:
+                        if not reactive_compacted and is_context_length_error(e):
+                            compacted = await self.hooks.trigger("ContextOverflow", state=state)
+                            if compacted:
+                                reactive_compacted = True
+                                logger.warning("[Reactive Compact] 已完成紧急上下文压缩，重试当前推理步...")
+                                continue
+                        state.mark_failed(f"通信异常：大模型 API 请求中断: {e}")
+                        logger.error(f"[API Error] {state.last_error}")
+                        break
+
+                if response is None:
                     break
+
+                # 显式识别 max_tokens 截断：严禁将残缺 tool_calls 写入对话历史
+                if response.finish_reason == "length":
+                    if response.has_tool_calls:
+                        state.mark_failed(
+                            "模型输出触发 max_tokens 截断，工具调用参数不完整，已中止本轮以保护对话协议一致性"
+                        )
+                        logger.error(f"[Truncation Guard] {state.last_error}")
+                        break
+                    logger.warning("[Truncation Guard] 纯文本输出因 max_tokens 上限被截断")
+                    response.content = (
+                        f"{response.content}\n\n"
+                        "[提示: 本轮输出因达到 max_tokens 上限被截断，如需继续请回复“继续”。]"
+                    )
 
                 # 将大模型本轮响应结构化写入状态机（累加 Token，记录 tool_calls）
                 state.add_assistant_turn(response)

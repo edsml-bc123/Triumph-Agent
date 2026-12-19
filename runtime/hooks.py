@@ -39,6 +39,7 @@ class HookManager:
       - LLMResponse:      (response: LLMResponse, state: AgentState)
       - PreToolUse:       (tool_name: str, args: dict, state: AgentState) -> 返回非 None 即阻断工具执行
       - PostToolUse:      (tool_name: str, args: dict, output: str, duration_ms: float, tool_call_id: str, state: AgentState)
+      - ContextOverflow:  (state: AgentState) -> 返回非 None (如 True) 表示已完成紧急上下文压缩并允许重试
       - BeforeStop:       (state: AgentState) -> 返回非 None 即拦截或接管停止决策
       - Stop:             (state: AgentState)
     """

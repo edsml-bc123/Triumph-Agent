@@ -520,6 +520,7 @@ class CompactorHook:
     def register_to(self, manager: HookManager) -> None:
         """显式向 HookManager 注册生命周期回调"""
         manager.register("StepStart", self.on_step_start)
+        manager.register("ContextOverflow", self.on_context_overflow)
 
     async def on_step_start(self, state: AgentState) -> None:
         """在每轮自主循环启动、发起 LLM 推理前，执行上下文压缩与修剪"""
@@ -538,6 +539,37 @@ class CompactorHook:
             active_goal=user_goal,
             run_id=state.run_id,
         )
+
+    async def on_context_overflow(self, state: AgentState) -> Optional[bool]:
+        """当 API 返回 400 上下文超限时触发紧急 Reactive Compaction"""
+        user_goal = state.current_goal or ""
+        if not user_goal:
+            for m in state.messages:
+                if m.get("role") == "user":
+                    user_goal = str(m.get("content", ""))
+                    break
+
+        before_chars = self.compactor.estimate_chars(state.messages)
+        if self.client is not None:
+            logger.warning(f"[CompactorHook] 捕获 ContextOverflow，触发紧急语义折叠 (run_id={state.run_id})")
+            state.messages = await self.compactor.semantic_compact(
+                messages=state.messages,
+                client=self.client,
+                active_goal=user_goal,
+                run_id=state.run_id,
+            )
+            return True
+
+        target = max(1, int(before_chars * 0.5))
+        messages = self.compactor.snip_compact(
+            state.messages,
+            max_messages=max(2, len(state.messages) // 2),
+            run_id=state.run_id,
+        )
+        messages = self.compactor.micro_compact(messages, target_chars=target, run_id=state.run_id)
+        state.messages = messages
+        after_chars = self.compactor.estimate_chars(messages)
+        return True if after_chars < before_chars else None
 
 
 class CompactTool:

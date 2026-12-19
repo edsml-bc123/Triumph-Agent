@@ -427,6 +427,10 @@ class AgentEngine:
                 state.messages.extend(self.session_messages)
 
             if source == "cron":
+                if not self.cron_scheduler.has_pending_jobs():
+                    if not self.has_pending_events():
+                        self.wakeup_event.clear()
+                    return None
                 state.current_goal = "执行已到期的定时调度任务"
                 task_desc = "定时任务"
             elif source == "team":
@@ -439,6 +443,10 @@ class AgentEngine:
                 state.current_goal = "处理团队队友回传事件并继续协调推进"
                 task_desc = "团队事件"
             elif source == "job":
+                if not self.job_manager.has_unnotified_completions():
+                    if not self.has_pending_events():
+                        self.wakeup_event.clear()
+                    return None
                 state.add_user_message("检测到后台长作业已结束，请根据随后注入的作业通知汇总结果并继续推进。")
                 state.current_goal = "处理已完成的后台长作业通知"
                 task_desc = "后台作业完成事件"
