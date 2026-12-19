@@ -95,8 +95,10 @@ triumph-agent/
 ├── orchestration/    # 多智能体协同与编排系统 (Subagent, DAG, Job, Cron, Team, Worktree)
 ├── workflow/         # 确定性工作流与断点恢复 (Journal, Schema, Operators)
 ├── goal/             # 目标驱动闭环与裁判拦截 (Evaluator, StopHook)
-├── client.py         # 阿里云百炼 API 客户端封装 (OpenAI 兼容模式)
-└── main.py           # CLI 终端交互入口
+├── client.py         # 阿里云百炼原生 HTTPX 客户端 (重试/降级/json_repair)
+├── engine.py         # V6 集成操作系统内核 (AgentEngine 总装配与生命周期治理)
+├── mcp.json          # 声明式 MCP 服务与 autoApprove 零信任白名单配置
+└── main.py           # 薄 CLI 终端交互外壳
 ```
 
 ### 演进阶段实施清单：
@@ -153,12 +155,13 @@ triumph-agent/
   2. `workflow/schema.py`：实现递归式 JSON Schema 强类型校验与容错提取器；
   3. `goal/evaluator.py`：引入 Worker + Evaluator 双模型分工架构，在 `Stop` 边界执行 6 大裁决拦截，不见铁证绝不放行。
 
-#### 🔹 阶段 7：V6 终极集成操作系统 (Integrated Agent Operating System)
-* **核心目标**：将所有异构子系统融合成高内聚、高并发、抗死锁的完整 Agent OS；
-* **对标章节**：`s15_integrated_harness`；
+#### 🔹 阶段 7：V6 终极集成操作系统 (Integrated Agent Operating System) ✅
+* **核心目标**：将所有异构子系统收束为高内聚、可无头运行、容灾自愈的 `asyncio` 单事件循环 Agent OS 内核；
+* **对标章节**：`s15_integrated_harness`（针对纯 `asyncio` 架构做了纠偏：弃用多线程事件循环与 6 把重型全局锁，改为单事件循环 + 跨线程桥接 + `_turn_lock`）；
 * **核心模块与契约**：
-  1. `runtime/engine.py`：实现多线程事件循环与控制台交互解耦，支持后台长时常驻；
-  2. 全局并发锁拓扑规范：统筹管理 `agent_lock`, `team_lock`, `dag_lock`, `job_lock`, `store_lock`，杜绝多任务并发死锁。
+  1. `engine.py`（V6.1）：抽离顶层 `AgentEngine` 内核，`main.py` 瘦身为薄 CLI 外壳；实现 `user / cron / team / job` 4 路异步唤醒、`loop.call_soon_threadsafe` 跨线程桥接、`_turn_lock` 串行化与 TOCTOU 防空转守卫、前后台 `interactive` 隔离与非阻塞终端授权、9 组件统一 `reset_session()` 与幂等逆序 `shutdown()`；
+  2. `mcp.json` + `mcp/tool.py` + `security/permission.py` + `orchestration/subagent.py`（V6.2）：基于 Pydantic v2 Schema 的声明式 `autoApprove` 零信任 MCP 白名单、Subagent 高权限编排工具收敛、以及 `/status` 与 `/worktree-rm` 宿主控制面；
+  3. `client.py` + `context/compactor.py` + `runtime/loop.py` + `tests/test_engine_integration.py`（V6.3）：`429/503/529` 退避重试与 `FALLBACK_MODEL` 自动降级、`ContextOverflow` 400 Reactive Compaction 自愈、`finish_reason == "length"` 截断安全守卫，200 个自动化测试全绿。
 
 ---
 
@@ -283,7 +286,7 @@ triumph-agent/
 | **阶段 4：V3 异步调度、拓扑编排与外部生态** | Async, Orchestration & MCP Ecosystem | `runtime/session.py`<br>`orchestration/dag.py`<br>`orchestration/job.py`<br>`orchestration/cron.py`<br>`mcp/` | Session 作用域拓扑隔离、两阶段契约 DAG 看板与环路检测、长命令独立进程组托管、Cron 两阶段 ACK 与 MCP 插件集成 |
 | **阶段 5：V4 多智能体战队与物理环境隔离** | Multi-Agent Teams & Worktree | `orchestration/subagent.py`<br>`orchestration/worktree.py`<br>`orchestration/team.py` | 子智能体纯净上下文派生、基于 Git Worktree 的物理独立工作区隔离、MessageBus 邮箱异步通讯与 Plan Gate 审批 |
 | **阶段 6：V5 确定性工作流与目标闭环** | Deterministic Workflow & Goal Loop | `workflow/journal.py`<br>`workflow/schema.py`<br>`goal/evaluator.py` | 基于 SHA-256 语义 Hash 的代码化执行日志断点恢复（零 Token 重放）、Schema 强类型校验与 Worker+Evaluator 双模型判别拦截 |
-| **阶段 7：V6 终极集成操作系统** | Integrated Agent Operating System | `runtime/engine.py`<br>全局并发锁拓扑规范 | 多线程事件循环与控制台交互完全解耦，全局并发锁拓扑（`agent_lock`, `team_lock`, `dag_lock` 等）严谨防死锁 |
+| **阶段 7：V6 终极集成操作系统** | Integrated Agent Operating System | `engine.py`<br>`main.py`<br>`client.py`<br>`tests/test_engine_integration.py` | ✅ 单事件循环 `AgentEngine` 内核与薄 CLI 解耦、4 路唤醒闭环、前后台权限隔离、声明式 `mcp.json` 零信任白名单、重试/降级/400 响应式压缩自愈、200 测试全绿 |
 
 ---
 
