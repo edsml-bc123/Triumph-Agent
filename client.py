@@ -13,7 +13,7 @@ import os
 import random
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Any, Dict, List, Optional
+from typing import Any, Dict, List, Optional, Protocol, runtime_checkable
 from dotenv import load_dotenv
 import httpx
 from loguru import logger
@@ -94,6 +94,35 @@ class LLMAPIError(Exception):
         super().__init__(message)
         self.status_code = status_code
         self.response_text = response_text
+
+
+@runtime_checkable
+class LLMClient(Protocol):
+    """
+    极简大模型推理客户端协议 (V7 架构解耦契约)
+    仅约束单一 chat_completion 异步入口，供 DashScopeClient / PyTRIOClient / MockClient 统一实现。
+    """
+
+    async def chat_completion(
+        self,
+        messages: List[Dict[str, Any]],
+        tools: Optional[List[Dict[str, Any]]] = None,
+        model: Optional[str] = None,
+        temperature: float = 0.3,
+        top_p: float = 0.7,
+        tool_choice: str = "auto",
+        enable_thinking: bool = False,
+        **kwargs: Any,
+    ) -> LLMResponse:
+        ...
+
+
+@runtime_checkable
+class AsyncCloseable(Protocol):
+    """可选异步资源回收契约（供持有连接池的客户端实现，避免 hasattr 反射）"""
+
+    async def close(self) -> None:
+        ...
 
 
 # ----------------------------------------------------------------------

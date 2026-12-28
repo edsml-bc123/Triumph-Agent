@@ -35,9 +35,11 @@ class BuiltinTool:
         self,
         workdir: Optional[Path] = None,
         job_manager: Optional[JobManager] = None,
+        extra_env: Optional[Dict[str, str]] = None,
     ):
         self.workdir = (workdir or Path.cwd()).resolve()
         self.job_manager = job_manager
+        self.extra_env: Dict[str, str] = dict(extra_env) if extra_env else {}
 
     def register_to(self, registry: ToolRegistry) -> None:
         """统一向 ToolRegistry 挂载内置工具"""
@@ -78,6 +80,8 @@ class BuiltinTool:
                 child_env = os.environ.copy()
                 current_bin_dir = str(Path(sys.executable).parent)
                 child_env["PATH"] = f"{current_bin_dir}:{child_env.get('PATH', '')}"
+                if self.extra_env:
+                    child_env.update(self.extra_env)
 
                 r = subprocess.run(
                     clean_cmd,

@@ -13,7 +13,7 @@ import re
 from pathlib import Path
 from typing import Dict, List, Optional
 
-from client import DashScopeClient
+from client import LLMClient
 from memory.models import CandidateMemory, MemoryRecord, MemoryScope, MemoryType
 from memory.storage import MemoryStorage, memory_slug
 from runtime.hooks import HookManager
@@ -158,7 +158,7 @@ class MemoryManager:
         return [filename for _, filename in ranked[:max_items]]
 
     async def select_relevant_memories(
-        self, messages: List[dict], client: DashScopeClient
+        self, messages: List[dict], client: LLMClient
     ) -> List[str]:
         """
         两阶段召回阶段一：
@@ -204,7 +204,7 @@ class MemoryManager:
         # 降级备用
         return self.keyword_memory_selection(records, query, self.max_recalled_records)
 
-    async def load_memories(self, messages: List[dict], client: DashScopeClient) -> List[Dict[str, str]]:
+    async def load_memories(self, messages: List[dict], client: LLMClient) -> List[Dict[str, str]]:
         """
         两阶段召回阶段二：
         加载命中记录的完整内容，并受到全局 recall_char_limit 硬预算限制。
@@ -274,7 +274,7 @@ class MemoryManager:
                 lines.append(f"{role}: {content.strip()}")
         return "\n".join(lines)[:8000]
 
-    async def judge_candidate_durability(self, candidate: CandidateMemory, client: DashScopeClient) -> bool:
+    async def judge_candidate_durability(self, candidate: CandidateMemory, client: LLMClient) -> bool:
         """
         使用裁判小模型 (EVALUATOR_MODEL: qwen3.6-flash) 裁决候选记忆的时效性与跨会话通用性
         返回 True 表示为长期通用知识 (DURABLE)，False 表示为临时单次指令 (TRANSIENT)
@@ -308,7 +308,7 @@ class MemoryManager:
             logger.warning(f"[Memory Evaluator] 裁判模型判定异常，容灾放行: {e}")
             return True
 
-    async def extract_and_store(self, messages: List[dict], client: DashScopeClient) -> int:
+    async def extract_and_store(self, messages: List[dict], client: LLMClient) -> int:
         """
         回合结束时调用模型从对话中提取候选，经过结构门禁与裁判模型裁决后存入 .memory/
         """
@@ -382,7 +382,7 @@ class MemoryManager:
     # 阈值合并整理与原子快照回滚 (Consolidation Pipeline)
     # ------------------------------------------------------------------
 
-    async def consolidate_memories(self, client: DashScopeClient) -> int:
+    async def consolidate_memories(self, client: LLMClient) -> int:
         """
         当记忆数量达到阈值时触发：
         模型去重合并、消除冲突，利用内存快照提供 100% 失败原子回滚保护。
@@ -474,7 +474,7 @@ class MemoryHook:
     遵循 register_to(manager) 契约挂载至 HookManager。
     """
 
-    def __init__(self, manager: MemoryManager, client: DashScopeClient):
+    def __init__(self, manager: MemoryManager, client: LLMClient):
         self.manager = manager
         self.client = client
 

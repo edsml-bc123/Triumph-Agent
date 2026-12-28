@@ -23,7 +23,7 @@ from pathlib import Path
 from typing import Any, Awaitable, Callable, Dict, List, Optional, Tuple
 from loguru import logger
 
-from client import DashScopeClient
+from client import LLMClient
 from tools.registry import ToolRegistry
 from workflow.journal import (
     MISS,
@@ -68,7 +68,7 @@ def validate_meta(meta: Dict[str, Any]) -> Dict[str, Any]:
 class DashScopeAgentRunner:
     """基于 DashScopeClient 的无工具单步子推理执行器"""
 
-    def __init__(self, client: DashScopeClient, model: Optional[str] = None):
+    def __init__(self, client: LLMClient, model: Optional[str] = None):
         self.client = client
         self.model = model
 

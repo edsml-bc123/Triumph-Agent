@@ -21,7 +21,7 @@ from typing import Any, Callable, Dict, List, Optional, Tuple
 import json_repair
 from loguru import logger
 
-from client import DashScopeClient
+from client import LLMClient
 from runtime.hooks import HookManager
 from runtime.state import AgentState
 
@@ -170,7 +170,7 @@ class PromptGoalEvaluator:
 
     def __init__(
         self,
-        client: DashScopeClient,
+        client: LLMClient,
         model: Optional[str] = None,
         max_transcript_chars: int = 24_000,
     ):

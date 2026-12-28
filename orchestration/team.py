@@ -31,7 +31,7 @@ from pathlib import Path
 from typing import Any, Callable, Dict, List, Optional, Tuple
 from loguru import logger
 
-from client import DashScopeClient
+from client import LLMClient
 from context.compactor import CompactionConfig, CompactorHook, ContextCompactor
 from orchestration.dag import DAGTask, DAGTaskStatus, TaskStore
 from runtime.event import TrajectoryHook
@@ -344,7 +344,7 @@ class TeamRuntime:
 
     def __init__(
         self,
-        client: DashScopeClient,
+        client: LLMClient,
         task_store: TaskStore,
         workdir: Path,
         mailboxes_dir: Path,

@@ -24,7 +24,7 @@ from pathlib import Path
 from typing import Any, Dict, Iterable, List, Optional
 from loguru import logger
 
-from client import DashScopeClient
+from client import AsyncCloseable, DashScopeClient, LLMClient
 from context import BudgetHook, CompactionConfig, CompactorHook, CompactTool, ContextCompactor
 from goal import GoalController, GoalHook, PromptGoalEvaluator
 from mcp import MCPTool
@@ -69,7 +69,7 @@ class AgentEngine:
     def __init__(
         self,
         workdir: Optional[Path] = None,
-        client: Optional[DashScopeClient] = None,
+        client: Optional[LLMClient] = None,
         interactive: bool = True,
         max_total_tokens: int = 250000,
         max_steps: int = 20,
@@ -77,6 +77,7 @@ class AgentEngine:
         mcp_config_path: Optional[Path] = None,
         enable_cron_heartbeat: bool = True,
         readonly_mcp_tools: Optional[Iterable[str]] = None,
+        extra_env: Optional[Dict[str, str]] = None,
     ):
         self.workdir = (workdir or Path.cwd()).resolve()
         self.interactive = interactive
@@ -86,7 +87,7 @@ class AgentEngine:
 
         # Client 托管（允许外部注入 Mock Client；内部创建时在 shutdown 中负责关闭）
         self._owns_client = client is None
-        self.client: DashScopeClient = client if client is not None else DashScopeClient()
+        self.client: LLMClient = client if client is not None else DashScopeClient()
 
         # 运行时并发与唤醒原语
         self._loop: Optional[asyncio.AbstractEventLoop] = None
@@ -168,7 +169,9 @@ class AgentEngine:
         )
         self.cron_tool = CronTool(scheduler=self.cron_scheduler)
 
-        self.registry.register_plugin(BuiltinTool(workdir=self.workdir, job_manager=self.job_manager))
+        self.registry.register_plugin(
+            BuiltinTool(workdir=self.workdir, job_manager=self.job_manager, extra_env=extra_env)
+        )
         self.registry.register_plugin(JobTool(manager=self.job_manager))
         self.registry.register_plugin(DAGTaskTool(store=self.task_store))
         self.registry.register_plugin(self.subagent_tool)
@@ -341,11 +344,11 @@ class AgentEngine:
         except Exception as e:
             logger.warning(f"[AgentEngine] 关闭 ToolRegistry/MCP 异常: {e}")
 
-        if self._owns_client:
+        if self._owns_client and isinstance(self.client, AsyncCloseable):
             try:
                 await self.client.close()
             except Exception as e:
-                logger.warning(f"[AgentEngine] 关闭 DashScopeClient 异常: {e}")
+                logger.warning(f"[AgentEngine] 关闭 LLMClient 异常: {e}")
 
     # ------------------------------------------------------------------
     # 宿主控制面 (Host Control Plane)

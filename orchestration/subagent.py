@@ -20,7 +20,7 @@ from pathlib import Path
 from typing import Iterable, Optional
 from loguru import logger
 
-from client import DashScopeClient
+from client import LLMClient
 from context.compactor import CompactorHook, ContextCompactor, CompactionConfig
 from runtime.hooks import HookManager
 from runtime.loop import AgentLoop
@@ -80,7 +80,7 @@ class SubAgentTool:
 
     def __init__(
         self,
-        client: DashScopeClient,
+        client: LLMClient,
         default_max_steps: int = 10,
         workdir: Optional[Path] = None,
         runs_dir: Optional[Path] = None,

@@ -31,7 +31,7 @@ _root_dir = _current_dir.parent
 if str(_root_dir) not in sys.path:
     sys.path.insert(0, str(_root_dir))
 
-from client import DashScopeClient
+from client import LLMClient
 from runtime.hooks import HookManager
 from runtime.state import AgentState
 from tools.registry import ToolRegistry
@@ -385,7 +385,7 @@ class ContextCompactor:
     async def semantic_compact(
         self,
         messages: List[Dict[str, Any]],
-        client: DashScopeClient,
+        client: LLMClient,
         active_goal: str = "",
         run_id: Optional[str] = None,
     ) -> List[Dict[str, Any]]:
@@ -460,14 +460,14 @@ class ContextCompactor:
     async def prepare(
         self,
         messages: List[Dict[str, Any]],
-        client: Optional[DashScopeClient] = None,
+        client: Optional[LLMClient] = None,
         active_goal: str = "",
         run_id: Optional[str] = None,
     ) -> List[Dict[str, Any]]:
         """
         顺次驱动 5 层渐进式上下文压缩流水线
         :param messages: 原始消息列表 (就地变更与回填)
-        :param client: 可选的 DashScopeClient 实例 (供 Layer 5 语义摘要使用)
+        :param client: 可选的 LLMClient 实例 (供 Layer 5 语义摘要使用)
         :param active_goal: 用户总体目标
         :param run_id: 当前任务唯一标识 (用于将截断输出与快照聚拢在 runs/{run_id}/ 目录内)
         :return: 经过最佳瘦身后的消息列表
@@ -513,7 +513,7 @@ class CompactorHook:
     3. 严格捍卫协议成对契约，确保大模型发出的请求永远合法安全。
     """
 
-    def __init__(self, compactor: Optional[ContextCompactor] = None, client: Optional[DashScopeClient] = None):
+    def __init__(self, compactor: Optional[ContextCompactor] = None, client: Optional[LLMClient] = None):
         self.compactor = compactor or ContextCompactor()
         self.client = client
 
@@ -597,7 +597,7 @@ class CompactTool:
     def __init__(
         self,
         compactor: Optional[ContextCompactor] = None,
-        client: Optional[DashScopeClient] = None,
+        client: Optional[LLMClient] = None,
     ):
         self.compactor = compactor or ContextCompactor()
         self.client = client
@@ -626,7 +626,7 @@ class CompactTool:
             return "Error: 当前执行环境中未找到活跃的 AgentState 状态机，无法执行上下文压缩。"
 
         if not self.client:
-            return "Error: CompactTool 尚未注入有效的 DashScopeClient 客户端，无法调用大模型生成语义摘要。"
+            return "Error: CompactTool 尚未注入有效的 LLMClient 客户端，无法调用大模型生成语义摘要。"
 
         active_goal = focus.strip() or state.current_goal or "继续推进原定工程任务"
         run_id = state.run_id or current_run_id_var.get()

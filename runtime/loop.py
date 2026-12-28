@@ -28,7 +28,7 @@ if str(_root_dir) not in sys.path:
 import time
 from loguru import logger
 
-from client import DashScopeClient, LLMAPIError
+from client import LLMAPIError, LLMClient
 from runtime.hooks import HookManager
 from runtime.state import AgentState, current_run_id_var, current_state_var
 from skills.loader import SkillLoader
@@ -63,7 +63,7 @@ class AgentLoop:
     def __init__(
         self,
         registry: ToolRegistry,
-        client: DashScopeClient,
+        client: LLMClient,
         hooks: HookManager,
         system_prompt: Optional[str] = None,
         skill_loader: Optional[SkillLoader] = None,
