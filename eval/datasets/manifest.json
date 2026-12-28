@@ -1,0 +1,129 @@
+{
+  "seed": 42,
+  "python_version": "3.12.9",
+  "elapsed_sec": 304.54,
+  "totals": {
+    "all": 150,
+    "train": 100,
+    "val": 50,
+    "train_val_overlap": 0
+  },
+  "bigcodebench": {
+    "total": 105,
+    "train": 70,
+    "val": 35,
+    "hard": 32,
+    "full": 73,
+    "top_libs": [
+      [
+        "pandas",
+        47
+      ],
+      [
+        "numpy",
+        30
+      ],
+      [
+        "matplotlib",
+        25
+      ],
+      [
+        "os",
+        24
+      ],
+      [
+        "random",
+        18
+      ],
+      [
+        "re",
+        14
+      ],
+      [
+        "datetime",
+        12
+      ],
+      [
+        "json",
+        12
+      ],
+      [
+        "scipy",
+        11
+      ],
+      [
+        "collections",
+        10
+      ],
+      [
+        "seaborn",
+        10
+      ],
+      [
+        "sklearn",
+        10
+      ],
+      [
+        "csv",
+        9
+      ],
+      [
+        "itertools",
+        9
+      ],
+      [
+        "shutil",
+        8
+      ]
+    ],
+    "filter_stats": {
+      "hard_scanned": 46,
+      "hard_skip_forbidden_lib": 6,
+      "hard_admitted": 32,
+      "hard_skip_network_hint": 2,
+      "hard_skip_pytest_fail": 3,
+      "hard_skip_interactive_plot": 2,
+      "hard_skip_unlisted_lib": 1,
+      "full_scanned": 93,
+      "full_admitted": 73,
+      "full_skip_unlisted_lib": 6,
+      "full_skip_forbidden_lib": 4,
+      "full_skip_network_hint": 2,
+      "full_skip_timeout": 2,
+      "full_skip_pytest_fail": 5,
+      "full_skip_interactive_plot": 1
+    }
+  },
+  "swesmith": {
+    "total": 45,
+    "train": 30,
+    "val": 15,
+    "repo": "swesmith/oauthlib__oauthlib.1fd52536",
+    "filter_stats": {
+      "scanned_repo_rows": 246,
+      "skip_short_ps": 2,
+      "skip_too_many_f2p": 109,
+      "admitted": 45
+    }
+  },
+  "package_versions": {
+    "pytest": "9.2.0",
+    "numpy": "2.5.5",
+    "pandas": "3.1.2",
+    "scipy": "1.18.1",
+    "scikit-learn": "1.10.0",
+    "matplotlib": "3.11.2",
+    "seaborn": "0.13.2",
+    "pillow": "13.0.0",
+    "requests": "2.34.2",
+    "beautifulsoup4": "4.15.0",
+    "lxml": "6.2.1",
+    "cryptography": "51.0.1",
+    "pyjwt": "2.15.1",
+    "blinker": "1.9.0"
+  },
+  "files": {
+    "train": "train.jsonl",
+    "val": "val.jsonl"
+  }
+}

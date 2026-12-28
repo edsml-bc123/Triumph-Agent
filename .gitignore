@@ -51,3 +51,9 @@ htmlcov/
 
 # 本地技能内容目录 (忽略具体技能子目录，保留 skills 核心源码)
 skills/*/
+
+# 评测/训练外部克隆仓库缓存（由 build_dataset.py 本地生成）
+eval/datasets/repos/
+
+# 评测/训练原始题目 JSONL（由 build_dataset.py 可复现生成，仅提交脚本与 manifest.json）
+eval/datasets/*.jsonl
