@@ -20,6 +20,7 @@ V6.1 核心架构：
 from __future__ import annotations
 
 import asyncio
+from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Dict, Iterable, List, Optional
 from loguru import logger
@@ -61,6 +62,65 @@ from workflow import (
 )
 
 
+@dataclass
+class EngineConfig:
+    """AgentEngine 运行时配置对象（取代散装构造参数）"""
+
+    interactive: bool = True
+    max_total_tokens: int = 250000
+    max_steps: int = 20
+    auto_approve_writes: bool = False
+    enable_memory: bool = True
+    enable_goal_gate: bool = True
+    enable_cron_heartbeat: bool = True
+    compactor_config: Optional[CompactionConfig] = None
+    mcp_config_path: Optional[Path] = None
+    readonly_mcp_tools: Optional[Iterable[str]] = None
+    skills_dir: Optional[Path] = None
+    inline_skills: bool = False
+    trajectories_dir: Optional[Path] = None
+    extra_env: Optional[Dict[str, str]] = None
+    temperature: Optional[float] = None
+    top_p: Optional[float] = None
+    enable_thinking: Optional[bool] = None
+
+    @classmethod
+    def for_eval(
+        cls,
+        *,
+        max_steps: int,
+        max_total_tokens: int = 250_000,
+        extra_env: Optional[Dict[str, str]] = None,
+        enable_goal_gate: bool = False,
+        enable_memory: bool = False,
+        skills_dir: Optional[Path] = None,
+        inline_skills: bool = False,
+        trajectories_dir: Optional[Path] = None,
+        compactor_config: Optional[CompactionConfig] = None,
+        temperature: Optional[float] = None,
+        top_p: Optional[float] = None,
+        enable_thinking: Optional[bool] = None,
+    ) -> "EngineConfig":
+        """无头评测/RL 专用工厂配置"""
+        return cls(
+            interactive=False,
+            max_total_tokens=max_total_tokens,
+            max_steps=max_steps,
+            auto_approve_writes=True,
+            enable_memory=enable_memory,
+            enable_goal_gate=enable_goal_gate,
+            enable_cron_heartbeat=False,
+            skills_dir=skills_dir,
+            inline_skills=inline_skills,
+            trajectories_dir=trajectories_dir,
+            extra_env=extra_env,
+            compactor_config=compactor_config,
+            temperature=temperature,
+            top_p=top_p,
+            enable_thinking=enable_thinking,
+        )
+
+
 class AgentEngine:
     """
     triumph-agent 核心运行内核 (Single-Event-Loop Async OS Kernel)
@@ -70,20 +130,17 @@ class AgentEngine:
         self,
         workdir: Optional[Path] = None,
         client: Optional[LLMClient] = None,
-        interactive: bool = True,
-        max_total_tokens: int = 250000,
-        max_steps: int = 20,
-        compactor_config: Optional[CompactionConfig] = None,
-        mcp_config_path: Optional[Path] = None,
-        enable_cron_heartbeat: bool = True,
-        readonly_mcp_tools: Optional[Iterable[str]] = None,
-        extra_env: Optional[Dict[str, str]] = None,
+        config: Optional[EngineConfig] = None,
     ):
+        cfg = config or EngineConfig()
+        self.config = cfg
         self.workdir = (workdir or Path.cwd()).resolve()
-        self.interactive = interactive
-        self.max_total_tokens = max_total_tokens
-        self.max_steps = max_steps
-        self.enable_cron_heartbeat = enable_cron_heartbeat
+        self.interactive = cfg.interactive
+        self.max_total_tokens = cfg.max_total_tokens
+        self.max_steps = cfg.max_steps
+        self.enable_cron_heartbeat = cfg.enable_cron_heartbeat
+        self.enable_memory = cfg.enable_memory
+        self.enable_goal_gate = cfg.enable_goal_gate
 
         # Client 托管（允许外部注入 Mock Client；内部创建时在 shutdown 中负责关闭）
         self._owns_client = client is None
@@ -109,10 +166,10 @@ class AgentEngine:
             on_complete=self._on_background_event,
         )
         self.task_store = TaskStore(workdir=self.workdir, tasks_dir=self.session.tasks_dir)
-        self.skill_loader = SkillLoader(skills_dir=self.workdir / "skills")
+        self.skill_loader = SkillLoader(skills_dir=(cfg.skills_dir or (self.workdir / "skills")))
 
         # 2. 上下文压缩与长期记忆
-        effective_compactor_cfg = compactor_config or CompactionConfig(
+        effective_compactor_cfg = cfg.compactor_config or CompactionConfig(
             max_single_tool_output_chars=20_000,
             preview_chars=1200,
             max_history_messages=30,
@@ -161,7 +218,7 @@ class AgentEngine:
             workdir=self.workdir,
             runs_dir=self.session.runs_dir,
         )
-        resolved_mcp_cfg = mcp_config_path or (self.workdir / "mcp.json")
+        resolved_mcp_cfg = cfg.mcp_config_path or (self.workdir / "mcp.json")
         self.mcp_tool = (
             MCPTool.from_config(resolved_mcp_cfg, workdir=self.workdir)
             if resolved_mcp_cfg.exists()
@@ -170,7 +227,7 @@ class AgentEngine:
         self.cron_tool = CronTool(scheduler=self.cron_scheduler)
 
         self.registry.register_plugin(
-            BuiltinTool(workdir=self.workdir, job_manager=self.job_manager, extra_env=extra_env)
+            BuiltinTool(workdir=self.workdir, job_manager=self.job_manager, extra_env=cfg.extra_env)
         )
         self.registry.register_plugin(JobTool(manager=self.job_manager))
         self.registry.register_plugin(DAGTaskTool(store=self.task_store))
@@ -184,14 +241,15 @@ class AgentEngine:
         self.registry.register_plugin(WorkflowTool(runtime=self.workflow_runtime))
 
         # 5. 装配生命周期切面钩子 (AOP)
-        self.trajectory_hook = TrajectoryHook(runs_dir=self.session.runs_dir)
+        self.trajectory_hook = TrajectoryHook(runs_dir=cfg.trajectories_dir or self.session.runs_dir)
         self.permission_hook = PermissionHook(
             workdir=self.workdir,
             interactive=self.interactive,
+            auto_approve_writes=cfg.auto_approve_writes,
             readonly_mcp_tools=(
                 self.mcp_tool.auto_approved_tools
-                if readonly_mcp_tools is None
-                else readonly_mcp_tools
+                if cfg.readonly_mcp_tools is None
+                else cfg.readonly_mcp_tools
             ),
         )
         has_bg_work = lambda: (
@@ -203,11 +261,15 @@ class AgentEngine:
         self.hooks.register_plugin(self.permission_hook)
         self.hooks.register_plugin(BudgetHook(max_total_tokens=self.max_total_tokens))
         self.hooks.register_plugin(CompactorHook(compactor=self.compactor, client=self.client))
-        self.hooks.register_plugin(MemoryHook(manager=self.memory_mgr, client=self.client))
+        if self.enable_memory:
+            self.hooks.register_plugin(MemoryHook(manager=self.memory_mgr, client=self.client))
         self.hooks.register_plugin(JobHook(manager=self.job_manager))
         self.hooks.register_plugin(CronHook(scheduler=self.cron_scheduler))
         self.hooks.register_plugin(TeamHook(runtime=self.team_runtime))
-        self.hooks.register_plugin(GoalHook(controller=self.goal_controller, background_check=has_bg_work))
+        if self.enable_goal_gate:
+            self.hooks.register_plugin(
+                GoalHook(controller=self.goal_controller, background_check=has_bg_work)
+            )
 
         # 6. 核心执行循环引擎
         self.loop_engine = AgentLoop(
@@ -215,6 +277,10 @@ class AgentEngine:
             registry=self.registry,
             hooks=self.hooks,
             skill_loader=self.skill_loader,
+            inline_skills=cfg.inline_skills,
+            temperature=cfg.temperature,
+            top_p=cfg.top_p,
+            enable_thinking=cfg.enable_thinking,
         )
 
     # ------------------------------------------------------------------

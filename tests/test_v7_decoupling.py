@@ -9,7 +9,7 @@ from typing import Any, Dict, List, Optional
 import pytest
 
 from client import DashScopeClient, LLMClient, LLMResponse, ToolCall, Usage
-from engine import AgentEngine
+from engine import AgentEngine, EngineConfig
 from tools import BuiltinTool, ToolRegistry
 
 
@@ -59,8 +59,7 @@ async def test_minimal_protocol_client_runs_in_engine(tmp_path: Path) -> None:
     engine = AgentEngine(
         workdir=tmp_path,
         client=fake_client,
-        interactive=False,
-        enable_cron_heartbeat=False,
+        config=EngineConfig(interactive=False, enable_cron_heartbeat=False),
     )
     try:
         state = await engine.run_turn("ping")
@@ -129,9 +128,11 @@ async def test_agent_engine_forwards_extra_env_to_builtin_bash(tmp_path: Path) -
     engine = AgentEngine(
         workdir=tmp_path,
         client=fake_client,
-        interactive=False,
-        enable_cron_heartbeat=False,
-        extra_env={"EVAL_SANDBOX_ID": "slot_7"},
+        config=EngineConfig(
+            interactive=False,
+            enable_cron_heartbeat=False,
+            extra_env={"EVAL_SANDBOX_ID": "slot_7"},
+        ),
     )
     try:
         state = await engine.run_turn("check env")
@@ -141,3 +142,25 @@ async def test_agent_engine_forwards_extra_env_to_builtin_bash(tmp_path: Path) -
         assert "slot_7" in tool_msgs[0]["content"]
     finally:
         await engine.shutdown()
+
+
+@pytest.mark.asyncio
+async def test_builtin_bash_redacts_secret_api_keys(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("PYTRIO_API_KEY", "sk-secret-pytrio")
+    monkeypatch.setenv("SWANLAB_API_KEY", "sk-secret-swanlab")
+    monkeypatch.setenv("ALIBABACLOUD_API_KEY", "sk-secret-dashscope")
+
+    reg = ToolRegistry(workdir=tmp_path)
+    reg.register_plugin(BuiltinTool(workdir=tmp_path))
+    out = await reg.execute(
+        "bash",
+        {
+            "command": (
+                "python -c \"import os; print("
+                "os.environ.get('PYTRIO_API_KEY'), "
+                "os.environ.get('SWANLAB_API_KEY'), "
+                "os.environ.get('ALIBABACLOUD_API_KEY'))\""
+            )
+        },
+    )
+    assert out.strip() == "None None None"

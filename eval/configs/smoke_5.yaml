@@ -1,0 +1,30 @@
+run_name: smoke_5_qwen38_flash
+dataset_path: eval/datasets/val.jsonl
+repos_dir: eval/datasets/repos
+runs_dir: eval/runs
+
+backend: dashscope
+model: qwen3.8-flash
+temperature: 0.3
+top_p: 0.7
+enable_thinking: false
+
+enable_skills: false
+enable_goal_gate: false
+enable_memory: false
+
+concurrency: 2
+n_samples_bcb: 1
+n_samples_swe: 1
+max_steps_bcb: 15
+max_steps_swe: 25
+task_timeout_sec: 180
+verifier_timeout_sec: 30
+p2p_limit: 30
+
+judge_enabled: true
+judge_model: qwen3.6-flash
+judge_temperature: 0.1
+
+limit_bcb: 3
+limit_swe: 2

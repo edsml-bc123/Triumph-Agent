@@ -67,11 +67,19 @@ class AgentLoop:
         hooks: HookManager,
         system_prompt: Optional[str] = None,
         skill_loader: Optional[SkillLoader] = None,
+        inline_skills: bool = False,
+        temperature: Optional[float] = None,
+        top_p: Optional[float] = None,
+        enable_thinking: Optional[bool] = None,
     ):
         self.registry = registry
         self.client = client
         self.hooks = hooks
         self.skill_loader = skill_loader
+        self.inline_skills = inline_skills
+        self.temperature = temperature
+        self.top_p = top_p
+        self.enable_thinking = enable_thinking
         self.system_prompt = system_prompt or self._default_system_prompt()
 
     def _default_system_prompt(self) -> str:
@@ -90,11 +98,18 @@ class AgentLoop:
             "8. 任务闭环：所有步骤达成后，给出清晰扼要的总结。"
         )
         if self.skill_loader and self.skill_loader.skills:
-            catalog = self.skill_loader.catalog()
-            prompt += (
-                f"\n\n可用专业技能库 (Skills):\n{catalog}\n"
-                "当任务涉及上述领域时，使用 load_skill(name=...) 读取该技能的详细执行规范和指引。"
-            )
+            if self.inline_skills:
+                inlined = "\n\n".join(
+                    f"### Skill: {spec.name}\n{spec.body}"
+                    for spec in self.skill_loader.skills.values()
+                )
+                prompt += f"\n\n## 已激活工程工作流规范\n{inlined}"
+            else:
+                catalog = self.skill_loader.catalog()
+                prompt += (
+                    f"\n\n可用专业技能库 (Skills):\n{catalog}\n"
+                    "当任务涉及上述领域时，使用 load_skill(name=...) 读取该技能的详细执行规范和指引。"
+                )
         return prompt
 
     async def run(self, state: AgentState) -> AgentState:
@@ -143,9 +158,19 @@ class AgentLoop:
                 response = None
                 while True:
                     try:
+                        call_kwargs = {
+                            k: v
+                            for k, v in (
+                                ("temperature", self.temperature),
+                                ("top_p", self.top_p),
+                                ("enable_thinking", self.enable_thinking),
+                            )
+                            if v is not None
+                        }
                         response = await self.client.chat_completion(
                             messages=state.messages,
                             tools=self.registry.get_tools_spec(),
+                            **call_kwargs,
                         )
                         break
                     except Exception as e:

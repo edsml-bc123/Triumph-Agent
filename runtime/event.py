@@ -111,6 +111,11 @@ class TrajectoryHook:
         self.runs_dir = runs_dir
         self._recorder: Optional[TrajectoryRecorder] = None
 
+    @property
+    def last_trajectory_path(self) -> Optional[Path]:
+        """返回最近一次运行的 trajectory.jsonl 路径（即使中途超时取消也能取回）。"""
+        return self._recorder.file_path if self._recorder is not None else None
+
     def reset_session(self, runs_dir: Path) -> None:
         """会话轮转时切换轨迹落盘根目录并清空当前记录器引用"""
         self.runs_dir = runs_dir.resolve()

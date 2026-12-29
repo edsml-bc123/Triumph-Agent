@@ -31,6 +31,9 @@ class BuiltinTool:
     提供原生融合的 bash 以及文件沙箱原子工具。
     """
 
+    # 传给 Agent bash 子进程时按通用敏感后缀自动脱敏（零厂商硬编码）
+    _SECRET_ENV_SUFFIXES = ("_API_KEY", "_SECRET", "_TOKEN", "_PASSWORD")
+
     def __init__(
         self,
         workdir: Optional[Path] = None,
@@ -77,7 +80,11 @@ class BuiltinTool:
             # 2. 正常同步执行模式 (对标 s02)
             try:
                 # 将当前运行 Agent 的 Python 解释器所在 bin 目录优先置顶于 PATH
-                child_env = os.environ.copy()
+                child_env = {
+                    k: v
+                    for k, v in os.environ.items()
+                    if not k.upper().endswith(self._SECRET_ENV_SUFFIXES)
+                }
                 current_bin_dir = str(Path(sys.executable).parent)
                 child_env["PATH"] = f"{current_bin_dir}:{child_env.get('PATH', '')}"
                 if self.extra_env:

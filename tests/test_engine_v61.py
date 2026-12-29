@@ -20,7 +20,7 @@ from unittest.mock import patch
 import pytest
 
 from client import LLMResponse, Usage
-from engine import AgentEngine
+from engine import AgentEngine, EngineConfig
 from runtime.state import AgentState, AgentStatus
 from security.permission import PermissionHook
 
@@ -58,8 +58,7 @@ async def test_engine_headless_user_turn_and_session_continuity(tmp_path):
     async with AgentEngine(
         workdir=tmp_path,
         client=client,
-        interactive=False,
-        enable_cron_heartbeat=False,
+        config=EngineConfig(interactive=False, enable_cron_heartbeat=False),
     ) as engine:
         s1 = await engine.run_turn(user_input="你好，第一轮")
         assert s1 is not None
@@ -91,8 +90,7 @@ async def test_engine_reset_session_cascades_all_components(tmp_path):
     async with AgentEngine(
         workdir=tmp_path,
         client=client,
-        interactive=False,
-        enable_cron_heartbeat=False,
+        config=EngineConfig(interactive=False, enable_cron_heartbeat=False),
     ) as engine:
         old_session_id = engine.session.session_id
         old_runs_dir = engine.session.runs_dir
@@ -127,8 +125,7 @@ async def test_engine_job_completed_wakeup_and_non_interactive_turn(tmp_path):
     async with AgentEngine(
         workdir=tmp_path,
         client=client,
-        interactive=True,  # 即便引擎本身是交互模式，后台唤醒轮次也必须强制 non-interactive
-        enable_cron_heartbeat=False,
+        config=EngineConfig(interactive=True, enable_cron_heartbeat=False),  # 即便引擎本身是交互模式，后台唤醒轮次也必须强制 non-interactive
     ) as engine:
         cmd = f'"{sys.executable}" -c "print(\'v61_job_ok\')"'
         engine.job_manager.start(cmd)
@@ -219,8 +216,7 @@ async def test_engine_turn_lock_serializes_concurrent_turns(tmp_path):
     async with AgentEngine(
         workdir=tmp_path,
         client=client,
-        interactive=False,
-        enable_cron_heartbeat=False,
+        config=EngineConfig(interactive=False, enable_cron_heartbeat=False),
     ) as engine:
         t1 = asyncio.create_task(engine.run_turn(user_input="并发任务 A"))
         t2 = asyncio.create_task(engine.run_turn(user_input="并发任务 B"))
@@ -242,8 +238,7 @@ async def test_engine_shutdown_idempotent(tmp_path):
     engine = AgentEngine(
         workdir=tmp_path,
         client=client,
-        interactive=False,
-        enable_cron_heartbeat=True,
+        config=EngineConfig(interactive=False, enable_cron_heartbeat=True),
     )
     await engine.start()
     engine.job_manager.start(f'"{sys.executable}" -c "import time; time.sleep(30)"')

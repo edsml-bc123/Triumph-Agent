@@ -17,7 +17,7 @@ from pathlib import Path
 import pytest
 
 from client import LLMResponse, Usage
-from engine import AgentEngine
+from engine import AgentEngine, EngineConfig
 from orchestration.dag import DAGTaskStatus
 from security.permission import PermissionAction, PermissionHook
 
@@ -69,8 +69,7 @@ async def test_mcp_zero_trust_permission_policy(tmp_path):
     async with AgentEngine(
         workdir=tmp_path,
         client=client,
-        interactive=False,
-        enable_cron_heartbeat=False,
+        config=EngineConfig(interactive=False, enable_cron_heartbeat=False),
     ) as engine:
         act_no_cfg, _ = engine.permission_hook.evaluate("mcp__system_info__get_system_info", {})
         assert act_no_cfg == PermissionAction.ASK
@@ -93,8 +92,7 @@ async def test_mcp_zero_trust_permission_policy(tmp_path):
     async with AgentEngine(
         workdir=tmp_path,
         client=client,
-        interactive=False,
-        enable_cron_heartbeat=False,
+        config=EngineConfig(interactive=False, enable_cron_heartbeat=False),
     ) as engine:
         for tool_name in (
             "mcp__system_info__get_system_info",
@@ -125,8 +123,7 @@ async def test_subagent_excludes_privileged_orchestration_tools(tmp_path):
     async with AgentEngine(
         workdir=tmp_path,
         client=client,
-        interactive=False,
-        enable_cron_heartbeat=False,
+        config=EngineConfig(interactive=False, enable_cron_heartbeat=False),
     ) as engine:
         res = await engine.subagent_tool.run(prompt="检查当前目录")
         assert res == "subagent done"
@@ -153,8 +150,7 @@ async def test_engine_get_status_snapshot(tmp_path):
     async with AgentEngine(
         workdir=tmp_path,
         client=client,
-        interactive=False,
-        enable_cron_heartbeat=False,
+        config=EngineConfig(interactive=False, enable_cron_heartbeat=False),
     ) as engine:
         await engine.run_turn(user_input="ping")
         status_text = engine.get_status()
@@ -186,8 +182,7 @@ async def test_engine_remove_worktree_host_control_and_lease_guard(tmp_path):
     async with AgentEngine(
         workdir=tmp_path,
         client=client,
-        interactive=False,
-        enable_cron_heartbeat=False,
+        config=EngineConfig(interactive=False, enable_cron_heartbeat=False),
     ) as engine:
         task = engine.task_store.create(subject="隔离重构任务")
         create_msg = engine.worktree_manager.create(name="feat-wt", task_id=task.id)

@@ -21,7 +21,7 @@ import httpx
 import pytest
 
 from client import DashScopeClient, LLMAPIError, LLMResponse, ToolCall, Usage
-from engine import AgentEngine
+from engine import AgentEngine, EngineConfig
 from runtime.state import AgentStatus
 
 
@@ -58,8 +58,7 @@ async def test_integration_job_completion_wakes_idle_engine(tmp_path):
     async with AgentEngine(
         workdir=tmp_path,
         client=client,
-        interactive=True,
-        enable_cron_heartbeat=False,
+        config=EngineConfig(interactive=True, enable_cron_heartbeat=False),
     ) as engine:
         engine.job_manager.start(f'"{sys.executable}" -c "print(\'integration_job_ready\')"')
         await asyncio.wait_for(engine.wakeup_event.wait(), timeout=5.0)
@@ -101,8 +100,7 @@ async def test_integration_concurrent_user_cron_team_events_serialized(tmp_path)
     async with AgentEngine(
         workdir=tmp_path,
         client=client,
-        interactive=False,
-        enable_cron_heartbeat=False,
+        config=EngineConfig(interactive=False, enable_cron_heartbeat=False),
     ) as engine:
         # 预置到期 Cron 任务与 Team 事件
         cron_job = engine.cron_scheduler.schedule("* * * * *", "cron_ping_task", recurring=False)
@@ -171,8 +169,7 @@ async def test_integration_background_wakeup_blocks_mutating_and_unapproved_mcp(
     async with AgentEngine(
         workdir=tmp_path,
         client=client,
-        interactive=True,  # 前台为交互模式
-        enable_cron_heartbeat=False,
+        config=EngineConfig(interactive=True, enable_cron_heartbeat=False),  # 前台为交互模式
     ) as engine:
         engine.registry.register(
             name="mcp__db__drop_table",
@@ -287,8 +284,7 @@ async def test_integration_400_reactive_compaction_and_length_truncation(tmp_pat
     async with AgentEngine(
         workdir=tmp_path,
         client=client_5a,
-        interactive=False,
-        enable_cron_heartbeat=False,
+        config=EngineConfig(interactive=False, enable_cron_heartbeat=False),
     ) as engine:
         cron_job = engine.cron_scheduler.schedule("* * * * *", "overflow_cron", recurring=False)
         engine.cron_scheduler.poll_due_jobs()
@@ -326,8 +322,7 @@ async def test_integration_400_reactive_compaction_and_length_truncation(tmp_pat
     async with AgentEngine(
         workdir=tmp_path,
         client=client_5b,
-        interactive=False,
-        enable_cron_heartbeat=False,
+        config=EngineConfig(interactive=False, enable_cron_heartbeat=False),
     ) as engine:
         s_bad = await engine.run_turn(user_input="触发工具参数截断")
         assert s_bad is not None
@@ -349,8 +344,7 @@ async def test_integration_400_reactive_compaction_and_length_truncation(tmp_pat
     async with AgentEngine(
         workdir=tmp_path,
         client=client_5c,
-        interactive=False,
-        enable_cron_heartbeat=False,
+        config=EngineConfig(interactive=False, enable_cron_heartbeat=False),
     ) as engine:
         s_txt = await engine.run_turn(user_input="触发纯文本截断")
         assert s_txt is not None
@@ -365,8 +359,7 @@ async def test_integration_reset_session_and_clean_shutdown(tmp_path):
     engine = AgentEngine(
         workdir=tmp_path,
         client=client,
-        interactive=False,
-        enable_cron_heartbeat=True,
+        config=EngineConfig(interactive=False, enable_cron_heartbeat=True),
     )
     await engine.start()
     old_id = engine.session.session_id

@@ -72,7 +72,7 @@ async def main() -> None:
             pass
 
     try:
-        async with AgentEngine(workdir=workdir, interactive=True) as engine:
+        async with AgentEngine(workdir=workdir) as engine:
             print_banner(engine.session)
 
             while not stop_event.is_set():

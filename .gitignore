@@ -57,3 +57,6 @@ eval/datasets/repos/
 
 # 评测/训练原始题目 JSONL（由 build_dataset.py 可复现生成，仅提交脚本与 manifest.json）
 eval/datasets/*.jsonl
+
+# 评测运行输出归档（不可篡改本地留档，不提交大量轨迹日志）
+eval/runs/

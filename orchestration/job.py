@@ -186,6 +186,8 @@ class JobManager:
 
                 job.exit_code = exit_code
                 job.completed_at = datetime.now(CST)
+                # 先提取摘要再切换终态，避免外部线程观察到 COMPLETED/FAILED 时 summary 仍为 None
+                job.summary = self._extract_tail_summary(job.log_file, max_chars=500)
 
                 if job.status == JobStatus.KILLED:
                     pass
@@ -193,9 +195,6 @@ class JobManager:
                     job.status = JobStatus.COMPLETED
                 else:
                     job.status = JobStatus.FAILED
-
-                # 提取末尾 500 字符作为内存摘要
-                job.summary = self._extract_tail_summary(job.log_file, max_chars=500)
 
             logger.debug(
                 f"[JobManager] 后台作业已退出 | ID: {job_id} | Code: {exit_code} | Status: {job.status.value}"
