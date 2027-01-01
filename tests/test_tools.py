@@ -67,6 +67,13 @@ async def test_tools_file_lifecycle(temp_workspace, registry):
 
 
 @pytest.mark.asyncio
+async def test_tools_read_empty_file(temp_workspace, registry):
+    (temp_workspace / "__init__.py").write_text("", encoding="utf-8")
+    res = await registry.execute("read_file", {"path": "__init__.py"})
+    assert res == "(empty file)"
+
+
+@pytest.mark.asyncio
 async def test_tools_safe_path_sandbox_escape(registry):
     # 试图逃逸出沙箱
     escape_res = await registry.execute("read_file", {"path": "../../etc/passwd"})

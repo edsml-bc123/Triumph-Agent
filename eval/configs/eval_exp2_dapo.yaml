@@ -1,0 +1,29 @@
+run_name: eval_exp2_dapo_step16
+dataset_path: eval/datasets/val.jsonl
+repos_dir: eval/datasets/repos
+runs_dir: eval/runs
+
+backend: pytrio
+base_url: https://pytrio.com/api/openai/v1
+model: trio://run_tv180ksspm61/sampler_weights/exp2_dapo_b2-step-016
+temperature: 0.3
+top_p: 0.7
+enable_thinking: false
+
+enable_skills: false
+enable_goal_gate: false
+enable_memory: false
+max_total_tokens: 250000
+
+concurrency: 6
+n_samples_bcb: 1
+n_samples_swe: 4
+max_steps_bcb: 15
+max_steps_swe: 25
+task_timeout_sec: 300
+verifier_timeout_sec: 30
+p2p_limit: 30
+
+judge_enabled: true
+judge_model: qwen3.6-flash
+judge_temperature: 0.1

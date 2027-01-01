@@ -122,7 +122,7 @@ class BuiltinTool:
                 lines = target.read_text(encoding="utf-8", errors="replace").splitlines()
                 if limit and limit < len(lines):
                     lines = lines[:limit] + [f"... ({len(lines) - limit} more lines omitted)"]
-                return "\n".join(lines)
+                return "\n".join(lines) or "(empty file)"
             except Exception as e:
                 return f"Error reading file: {e}"
 

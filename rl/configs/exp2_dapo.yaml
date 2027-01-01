@@ -1,0 +1,40 @@
+run_name: exp2_dapo_b2
+preset: dapo
+base_model: Qwen/Qwen3.5-4B
+lora_rank: 32
+
+train_dataset_path: eval/datasets/train.jsonl
+repos_dir: eval/datasets/repos
+runs_dir: rl/runs
+seed: 42
+
+steps: 16
+tasks_per_step: 4
+group_size: 4
+max_candidate_groups: 8
+learning_rate: 3.0e-5
+max_tokens: 2048
+temperature: 0.7
+top_p: 0.9
+enable_thinking: false
+
+concurrency: 6
+max_steps_bcb: 15
+max_steps_swe: 25
+max_total_tokens: 250000
+task_timeout_sec: 240
+verifier_timeout_sec: 30
+p2p_limit: 30
+
+clip_low: 0.2
+clip_high: 0.28
+loop_penalty: 0.15
+redundancy_threshold: 0.25
+redundancy_penalty: 0.1
+soft_step_ratio: 0.6
+overlong_penalty: 0.2
+max_total_penalty: 0.35
+
+save_every: 4
+swanlab_project: triumph-agent-v7-rl
+swanlab_mode: cloud

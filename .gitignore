@@ -60,3 +60,5 @@ eval/datasets/*.jsonl
 
 # 评测运行输出归档（不可篡改本地留档，不提交大量轨迹日志）
 eval/runs/
+rl/runs/
+swanlog/

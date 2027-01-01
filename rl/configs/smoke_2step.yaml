@@ -1,0 +1,31 @@
+run_name: smoke_2step_grpo
+preset: grpo
+base_model: Qwen/Qwen3.5-4B
+lora_rank: 32
+
+train_dataset_path: eval/datasets/train.jsonl
+repos_dir: eval/datasets/repos
+runs_dir: rl/runs
+seed: 42
+
+steps: 2
+tasks_per_step: 2
+group_size: 2
+max_candidate_groups: 2
+learning_rate: 1.0e-4
+max_tokens: 1024
+temperature: 0.7
+top_p: 0.9
+enable_thinking: false
+
+concurrency: 4
+max_steps_bcb: 8
+max_steps_swe: 12
+max_total_tokens: 200000
+task_timeout_sec: 180
+verifier_timeout_sec: 30
+p2p_limit: 20
+
+save_every: 2
+swanlab_project: triumph-agent-v7-rl
+swanlab_mode: local
